@@ -64,6 +64,9 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["api_key"], "AIzaXYZ1234")
             self.assertIn("1234", out.getvalue())
             self.assertNotIn("AIzaXYZ", out.getvalue())
+            if os.name != "nt":
+                self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(cfg.parent.stat().st_mode & 0o777, 0o700)
 
 
 class ExtractTests(unittest.TestCase):
@@ -90,6 +93,23 @@ class ExtractTests(unittest.TestCase):
         with self.assertRaises(gp.PolishError) as e:
             gp.extract_text(ok_response("   "))
         self.assertEqual(e.exception.code, 4)
+
+
+class StripTests(unittest.TestCase):
+    def test_strip_humanize_summary(self):
+        txt = "본문 첫 줄\n\n둘째 문단\n\n<!-- HUMANIZE-SUMMARY -->\n| 표 | 값 |\n"
+        self.assertEqual(gp.strip_summary(txt), "본문 첫 줄\n\n둘째 문단\n")
+
+    def test_strip_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / "final.md", Path(d) / "body.md"
+            a.write_text("본문\n<!-- HUMANIZE-SUMMARY -->\nx\n", encoding="utf-8")
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(gp.main(["strip", "--in", str(a), "--out", str(b)]), 0)
+            self.assertEqual(b.read_text(encoding="utf-8"), "본문\n")
+
+    def test_no_summary_unchanged(self):
+        self.assertEqual(gp.strip_summary("그냥 글\n"), "그냥 글\n")
 
 
 class RequestTests(unittest.TestCase):

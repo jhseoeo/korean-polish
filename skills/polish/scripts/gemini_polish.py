@@ -2,6 +2,7 @@
 
 Subcommands:
   setup-key                         read an API key from stdin and save it to the user config
+  strip --in A --out B              copy A to B without the trailing HUMANIZE-SUMMARY block
   status                            show whether a key is set (masked) and which model is used
   polish --in A --out B [--model M] polish text file A with Gemini, write B
 
@@ -88,6 +89,17 @@ def mask(key: str) -> str:
     return "…" + key[-4:] if len(key) >= 8 else "…"
 
 
+SUMMARY_MARK = "<!-- HUMANIZE-SUMMARY"
+
+
+def strip_summary(text: str) -> str:
+    """Drop humanize-korean's trailing <!-- HUMANIZE-SUMMARY --> report block, if any."""
+    i = text.find(SUMMARY_MARK)
+    if i < 0:
+        return text
+    return text[:i].rstrip() + "\n"
+
+
 def build_request(text: str, model: str) -> dict:
     return {
         "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
@@ -157,21 +169,26 @@ def call_gemini(text: str, model: str, key: str) -> str:
     raise PolishError(1, "Gemini 호출에 실패했습니다.")
 
 
+def _write_private(p: Path, content: str) -> None:
+    """Write a file readable only by the current user (0600 on POSIX; Windows uses profile ACLs)."""
+    tmp = p.with_name(p.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.replace(tmp, p)
+
+
 def cmd_setup_key() -> int:
     raw = sys.stdin.read().strip().strip("'\"").strip()
     if not raw:
         print("키가 비어 있습니다.", file=sys.stderr)
         return 2
     p = config_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     cfg = _read_config()
     cfg["api_key"] = raw
     cfg.setdefault("model", DEFAULT_MODEL)
-    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    _write_private(p, json.dumps(cfg, ensure_ascii=False, indent=2))
     print(f"키를 저장했습니다: {mask(raw)} → {p}")
     return 0
 
@@ -193,7 +210,7 @@ def cmd_polish(inp: str, out: str, model: str | None) -> int:
         print("Gemini API 키가 등록되어 있지 않습니다.", file=sys.stderr)
         return 2
     try:
-        text = Path(inp).read_text(encoding="utf-8-sig")
+        text = strip_summary(Path(inp).read_text(encoding="utf-8-sig"))
         result = call_gemini(text, model or load_model(), key)
     except PolishError as e:
         print(e.msg, file=sys.stderr)
@@ -212,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup-key")
     sub.add_parser("status")
+    st = sub.add_parser("strip")
+    st.add_argument("--in", dest="inp", required=True)
+    st.add_argument("--out", required=True)
     p = sub.add_parser("polish")
     p.add_argument("--in", dest="inp", required=True)
     p.add_argument("--out", required=True)
@@ -221,6 +241,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_setup_key()
     if a.cmd == "status":
         return cmd_status()
+    if a.cmd == "strip":
+        body = strip_summary(Path(a.inp).read_text(encoding="utf-8-sig"))
+        Path(a.out).write_text(body, encoding="utf-8")
+        print(f"done: {a.out}")
+        return 0
     return cmd_polish(a.inp, a.out, a.model)
 
 
