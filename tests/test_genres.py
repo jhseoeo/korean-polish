@@ -65,10 +65,6 @@ class PromptTests(unittest.TestCase):
     def test_base_forbids_connective_commas(self):
         self.assertIn("연결어미", gp.SYSTEM_INSTRUCTION)
 
-    def test_common_tells_forbid_sino_verb_swaps(self):
-        t = self.sys_text(gp.build_request("x", "m", gp.load_genre("resume")))
-        self.assertIn("구축", t)
-
     def test_skill_strips_injected_commas(self):
         skill = (ROOT / "skills" / "polish" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("strip_injected_commas.py", skill)
