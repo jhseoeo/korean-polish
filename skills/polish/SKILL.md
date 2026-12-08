@@ -107,6 +107,11 @@ PYTHONUTF8=1 {PY} {G} polish --genre {id} --in {R}/05_input.{X} --out {R}/06_gem
 
 **자연스러움보다 형식과 내용 보존이 우선이다.**
 
+0. Gemini가 새로 넣은 연결어미 쉼표(C-11 AI 티)를 걷어 낸다. 원문에 있던 문장의 쉼표는 건드리지 않는다:
+   ```bash
+   PYTHONUTF8=1 {PY} "${CLAUDE_SKILL_DIR}/../../scripts/strip_injected_commas.py" --before {R}/05_input.{X} --after {R}/06_gemini.{X} --out {R}/06_gemini.{X} --json
+   ```
+
 1. 형식 검사 — HTML은 태그·속성(`data-id` 등)이 한 글자도 같아야 하고, 마크다운은 제목·문단·목록 항목 수가 같아야 한다:
    ```bash
    PYTHONUTF8=1 {PY} {G} check-structure --before {R}/05_input.{X} --after {R}/06_gemini.{X}

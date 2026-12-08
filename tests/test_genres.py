@@ -62,6 +62,17 @@ class PromptTests(unittest.TestCase):
         self.assertIn("개조식", t)
         self.assertIn("번역투", t)  # common tells appended
 
+    def test_base_forbids_connective_commas(self):
+        self.assertIn("연결어미", gp.SYSTEM_INSTRUCTION)
+
+    def test_common_tells_forbid_sino_verb_swaps(self):
+        t = self.sys_text(gp.build_request("x", "m", gp.load_genre("resume")))
+        self.assertIn("구축", t)
+
+    def test_skill_strips_injected_commas(self):
+        skill = (ROOT / "skills" / "polish" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("strip_injected_commas.py", skill)
+
     def test_full_humanize_genre_has_no_common_tells(self):
         t = self.sys_text(gp.build_request("x", "m", gp.load_genre("column")))
         self.assertNotIn("어느 글에나 걸러야 할 AI 티", t)
