@@ -1,0 +1,228 @@
+"""Gemini polish client for korean-polish. Python stdlib only.
+
+Subcommands:
+  setup-key                         read an API key from stdin and save it to the user config
+  status                            show whether a key is set (masked) and which model is used
+  polish --in A --out B [--model M] polish text file A with Gemini, write B
+
+Exit codes: 0 ok, 1 other error, 2 key problem, 3 quota/rate limit, 4 blocked/truncated/empty.
+The API key is never printed in full.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_MODEL = "gemini-3.8-flash"
+API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+MAX_TRIES = 4
+TIMEOUT_SEC = 300
+
+SYSTEM_INSTRUCTION = """당신은 한국어를 모국어로 쓰는 노련한 편집자입니다.
+주어진 글을 자연스럽고 매끄러운 한국어 문장으로 다듬어 주세요.
+
+반드시 지킬 것:
+- 사실, 숫자, 이름, 인용, 주장은 하나도 빠뜨리거나 바꾸지 않습니다.
+- 정보를 새로 덧붙이거나 지우지 않습니다. 예시·설명·결론을 추가하지 않습니다.
+- 문단 나눔과 마크다운 형식(제목, 목록, 강조, 링크)을 그대로 유지합니다.
+- 글의 어조(존댓말/반말, 문어체/구어체)와 장르를 유지합니다.
+- 번역투, 어색한 피동, 기계적인 나열, 상투적인 표현을 자연스럽게 고칩니다.
+
+다듬은 글 본문만 출력합니다. 설명, 머리말, 따옴표, 코드 블록으로 감싸지 않습니다."""
+
+
+class PolishError(Exception):
+    def __init__(self, code: int, msg: str):
+        super().__init__(msg)
+        self.code = code
+        self.msg = msg
+
+
+def _utf8_stdio() -> None:
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def config_path() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+    else:
+        base = Path.home() / ".config"
+    return base / "korean-polish" / "config.json"
+
+
+def _read_config() -> dict:
+    p = config_path()
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def load_key() -> tuple[str | None, str]:
+    env = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env:
+        return env, "env"
+    key = str(_read_config().get("api_key") or "").strip()
+    if key:
+        return key, "config"
+    return None, "missing"
+
+
+def load_model() -> str:
+    return str(_read_config().get("model") or DEFAULT_MODEL)
+
+
+def mask(key: str) -> str:
+    if len(key) > 16:
+        return f"{key[:4]}…{key[-4:]}"
+    return "…" + key[-4:] if len(key) >= 8 else "…"
+
+
+def build_request(text: str, model: str) -> dict:
+    return {
+        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 65536},
+    }
+
+
+def extract_text(resp: dict) -> str:
+    cands = resp.get("candidates") or []
+    if not cands:
+        reason = (resp.get("promptFeedback") or {}).get("blockReason", "알 수 없음")
+        raise PolishError(4, f"Gemini가 이 글을 처리하지 않았습니다 (차단 사유: {reason}).")
+    cand = cands[0]
+    finish = cand.get("finishReason", "STOP")
+    if finish == "MAX_TOKENS":
+        raise PolishError(4, "Gemini 응답이 길이 제한에 걸려 중간에 잘렸습니다. 글을 나눠서 다시 실행해 주세요.")
+    if finish not in ("STOP", "FINISH_REASON_UNSPECIFIED"):
+        raise PolishError(4, f"Gemini가 응답을 중단했습니다 (사유: {finish}).")
+    parts = (cand.get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    if not text.strip():
+        raise PolishError(4, "Gemini가 빈 응답을 보냈습니다.")
+    return text
+
+
+def _error_body(e: urllib.error.HTTPError) -> str:
+    try:
+        return e.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def call_gemini(text: str, model: str, key: str) -> str:
+    data = json.dumps(build_request(text, model)).encode("utf-8")
+    url = API_URL.format(model=model)
+    last = ""
+    for attempt in range(MAX_TRIES):
+        req = urllib.request.Request(
+            url, data=data, method="POST",
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as r:
+                return extract_text(json.loads(r.read().decode("utf-8")))
+        except urllib.error.HTTPError as e:
+            body = _error_body(e)
+            if e.code in (429, 500, 502, 503, 504):
+                last = f"HTTP {e.code}"
+                if attempt < MAX_TRIES - 1:
+                    time.sleep(min(2 ** attempt * 5, 60))
+                    continue
+                if e.code == 429:
+                    raise PolishError(3, "Gemini 사용 한도(무료 할당량 또는 분당 호출 수)를 넘었습니다. 잠시 뒤 다시 시도하거나 AI Studio에서 한도를 확인해 주세요.")
+                raise PolishError(1, f"Gemini 서버가 계속 응답하지 않습니다 ({last}). 잠시 뒤 다시 시도해 주세요.")
+            if e.code in (401, 403) or "API_KEY_INVALID" in body or "API key not valid" in body:
+                raise PolishError(2, "Gemini API 키가 올바르지 않거나 권한이 없습니다. 키를 다시 등록해 주세요.")
+            if e.code == 404:
+                raise PolishError(1, f"Gemini 모델 '{model}'을 찾을 수 없습니다. 설정 파일의 model 값을 확인해 주세요.")
+            raise PolishError(1, f"Gemini 요청이 실패했습니다 (HTTP {e.code}).")
+        except urllib.error.URLError as e:
+            last = str(e.reason)
+            if attempt < MAX_TRIES - 1:
+                time.sleep(min(2 ** attempt * 5, 60))
+                continue
+            raise PolishError(1, f"Gemini 서버에 연결하지 못했습니다 ({last}). 인터넷 연결을 확인해 주세요.")
+    raise PolishError(1, "Gemini 호출에 실패했습니다.")
+
+
+def cmd_setup_key() -> int:
+    raw = sys.stdin.read().strip().strip("'\"").strip()
+    if not raw:
+        print("키가 비어 있습니다.", file=sys.stderr)
+        return 2
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    cfg = _read_config()
+    cfg["api_key"] = raw
+    cfg.setdefault("model", DEFAULT_MODEL)
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    print(f"키를 저장했습니다: {mask(raw)} → {p}")
+    return 0
+
+
+def cmd_status() -> int:
+    key, src = load_key()
+    if key:
+        print(f"key: set ({mask(key)}, from {src})")
+    else:
+        print("key: missing")
+    print(f"model: {load_model()}")
+    print(f"config: {config_path()}")
+    return 0 if key else 2
+
+
+def cmd_polish(inp: str, out: str, model: str | None) -> int:
+    key, _ = load_key()
+    if not key:
+        print("Gemini API 키가 등록되어 있지 않습니다.", file=sys.stderr)
+        return 2
+    try:
+        text = Path(inp).read_text(encoding="utf-8-sig")
+        result = call_gemini(text, model or load_model(), key)
+    except PolishError as e:
+        print(e.msg, file=sys.stderr)
+        return e.code
+    except OSError as e:
+        print(f"파일을 읽지 못했습니다: {e}", file=sys.stderr)
+        return 1
+    Path(out).write_text(result.rstrip("\n") + "\n", encoding="utf-8")
+    print(f"done: {out} ({len(text)}자 → {len(result)}자)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
+    ap = argparse.ArgumentParser(prog="gemini_polish")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("setup-key")
+    sub.add_parser("status")
+    p = sub.add_parser("polish")
+    p.add_argument("--in", dest="inp", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--model")
+    a = ap.parse_args(argv)
+    if a.cmd == "setup-key":
+        return cmd_setup_key()
+    if a.cmd == "status":
+        return cmd_status()
+    return cmd_polish(a.inp, a.out, a.model)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
