@@ -18,24 +18,24 @@ $ARGUMENTS
 
 ## 경로
 
-- `PS="${CLAUDE_SKILL_DIR}/scripts"` — 이 스킬의 스크립트.
-- 작업 폴더는 현재 폴더(cwd) 기준 `_workspace/{run_id}/` (humanize-korean과 같은 규칙).
+- Bash 호출 사이에는 셸 변수가 남지 않는다. 아래 명령은 **매번 경로를 통째로 적어서** 실행한다.
+- `{PY}`는 Phase 1에서 찾은 명령(`python3` | `python` | `py -3`), `{R}`은 `_workspace/{run_id}`(현재 폴더 기준, humanize-korean과 같은 규칙)를 뜻하는 자리표시다. 실행할 때 **실제 값으로 바꿔 적는다.**
 - 모든 Python 실행 앞에 `PYTHONUTF8=1`을 붙인다 (윈도우 한글 깨짐 방지).
 
 ## Phase 1: Python 확인
 
 ```bash
-bash "$PS/find_python.sh"
+bash "${CLAUDE_SKILL_DIR}/scripts/find_python.sh"
 ```
 
-- 출력된 한 줄(`python3` | `python` | `py -3`)을 이후 모든 Python 명령에 쓴다. 이하 `$PY`로 적는다.
-- **humanize-korean 절차에 나오는 `python3`도 전부 `$PY`로 바꿔 실행한다.**
+- 출력된 한 줄이 `{PY}`다. 이후 모든 Python 명령에 그 값을 그대로 적는다.
+- **humanize-korean 절차에 나오는 `python3`도 전부 `{PY}` 값으로 바꿔 실행한다.**
 - 실패(exit 1)하면 stderr의 설치 안내를 사용자에게 그대로 전하고 끝낸다.
 
 ## Phase 2: Gemini API 키 확인
 
 ```bash
-PYTHONUTF8=1 $PY "$PS/gemini_polish.py" status
+PYTHONUTF8=1 {PY} "${CLAUDE_SKILL_DIR}/scripts/gemini_polish.py" status
 ```
 
 - `key: set` → 다음 단계.
@@ -49,7 +49,7 @@ PYTHONUTF8=1 $PY "$PS/gemini_polish.py" status
   등록은 **키를 명령줄 인자로 넘기지 말고** 표준 입력으로 넘긴다:
 
   ```bash
-  PYTHONUTF8=1 $PY "$PS/gemini_polish.py" setup-key <<'KEY'
+  PYTHONUTF8=1 {PY} "${CLAUDE_SKILL_DIR}/scripts/gemini_polish.py" setup-key <<'KEY'
   <붙여넣은 키>
   KEY
   ```
@@ -58,7 +58,7 @@ PYTHONUTF8=1 $PY "$PS/gemini_polish.py" status
 
 ## Phase 3: 윤문 (humanize-korean)
 
-`Skill` 도구로 `korean-polish:humanize-korean`을 발동해, 입력 글과 사용자가 준 옵션(장르·강도·`--strict`)을 그대로 넘긴다. 그 스킬의 절차를 끝까지 따른다(경로·게이트 포함, `python3`→`$PY` 치환).
+`Skill` 도구로 `korean-polish:humanize-korean`을 발동해, 입력 글과 사용자가 준 옵션(장르·강도·`--strict`)을 그대로 넘긴다. 그 스킬의 절차를 끝까지 따른다(경로·게이트 포함, `python3`→`{PY}` 치환).
 
 - 결과: `_workspace/{run_id}/final.md`. 이 run_id를 이후 단계에서 그대로 쓴다.
 - 그 스킬의 "결과 전달"은 **사용자에게 출력하지 말고** 상태 한 줄(경로·등급)만 기억해 둔다. 최종 보고는 Phase 6에서 한 번만 한다.
@@ -69,9 +69,8 @@ PYTHONUTF8=1 $PY "$PS/gemini_polish.py" status
 ## Phase 4: Gemini 다듬기
 
 ```bash
-R=_workspace/{run_id}
-PYTHONUTF8=1 $PY "$PS/gemini_polish.py" strip  --in $R/final.md --out $R/05_humanized.md
-PYTHONUTF8=1 $PY "$PS/gemini_polish.py" polish --in $R/05_humanized.md --out $R/06_gemini.md
+PYTHONUTF8=1 {PY} "${CLAUDE_SKILL_DIR}/scripts/gemini_polish.py" strip  --in {R}/final.md --out {R}/05_humanized.md
+PYTHONUTF8=1 {PY} "${CLAUDE_SKILL_DIR}/scripts/gemini_polish.py" polish --in {R}/05_humanized.md --out {R}/06_gemini.md
 ```
 
 실패 시(출력 파일은 만들어지지 않는다) stderr 메시지를 쉬운 말로 전하고, 윤문 결과(`05_humanized.md`)를 최종본으로 보고한다:
@@ -89,7 +88,7 @@ Gemini는 다듬다가 내용을 더하거나 빼곤 한다. **자연스러움�
 
 1. 숫자·고유명사 기계 검사:
    ```bash
-   PYTHONUTF8=1 $PY "${CLAUDE_SKILL_DIR}/../../scripts/verify_gates.py" --before $R/05_humanized.md --after $R/06_gemini.md --json
+   PYTHONUTF8=1 {PY} "${CLAUDE_SKILL_DIR}/../../scripts/verify_gates.py" --before {R}/05_humanized.md --after {R}/06_gemini.md --json
    ```
    여기서는 **수치·golden 축만** 본다. 변경률·대구 축 경고는 Gemini 단계에선 무시한다(다듬기가 목적이므로).
 2. `05_humanized.md`와 `06_gemini.md`를 문단 단위로 맞대어 읽고, 문장마다 확인한다:
@@ -98,7 +97,7 @@ Gemini는 다듬다가 내용을 더하거나 빼곤 한다. **자연스러움�
    - 단정/추측/당위(…다 / …일 수 있다 / …해야 한다)의 강도가 바뀌지 않았는가
    - 존댓말/반말, 문단 수, 마크다운 구조가 유지됐는가
 3. 어긋난 문장은 **그 문장만** `05_humanized.md`의 해당 문장으로 되돌린다. 되돌린 문장 목록을 기억한다.
-4. 결과를 `$R/final_polished.md`로 저장한다. 되돌린 문장이 전체의 절반을 넘으면 Gemini 결과가 쓸모없었다는 뜻이니 `05_humanized.md`를 최종본으로 쓰고 그 사실을 보고한다.
+4. 결과를 `{R}/final_polished.md`로 저장한다. 되돌린 문장이 전체의 절반을 넘으면 Gemini 결과가 쓸모없었다는 뜻이니 `05_humanized.md`를 최종본으로 쓰고 그 사실을 보고한다.
 
 ## Phase 6: 보고
 

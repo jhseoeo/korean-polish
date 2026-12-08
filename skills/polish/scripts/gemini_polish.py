@@ -12,6 +12,7 @@ The API key is never printed in full.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -160,12 +161,15 @@ def call_gemini(text: str, model: str, key: str) -> str:
             if e.code == 404:
                 raise PolishError(1, f"Gemini 모델 '{model}'을 찾을 수 없습니다. 설정 파일의 model 값을 확인해 주세요.")
             raise PolishError(1, f"Gemini 요청이 실패했습니다 (HTTP {e.code}).")
-        except urllib.error.URLError as e:
-            last = str(e.reason)
+        except (urllib.error.URLError, TimeoutError, ConnectionError,
+                http.client.HTTPException, ValueError) as e:
+            # Timeouts / resets during getresponse() are not wrapped in URLError;
+            # ValueError covers a non-JSON body.
+            last = str(getattr(e, "reason", "") or e) or type(e).__name__
             if attempt < MAX_TRIES - 1:
                 time.sleep(min(2 ** attempt * 5, 60))
                 continue
-            raise PolishError(1, f"Gemini 서버에 연결하지 못했습니다 ({last}). 인터넷 연결을 확인해 주세요.")
+            raise PolishError(1, f"Gemini 서버와 연결하거나 응답을 받는 데 실패했습니다 ({last}). 인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요.")
     raise PolishError(1, "Gemini 호출에 실패했습니다.")
 
 
@@ -211,13 +215,14 @@ def cmd_polish(inp: str, out: str, model: str | None) -> int:
         return 2
     try:
         text = strip_summary(Path(inp).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"파일을 읽지 못했습니다: {e}", file=sys.stderr)
+        return 1
+    try:
         result = call_gemini(text, model or load_model(), key)
     except PolishError as e:
         print(e.msg, file=sys.stderr)
         return e.code
-    except OSError as e:
-        print(f"파일을 읽지 못했습니다: {e}", file=sys.stderr)
-        return 1
     Path(out).write_text(result.rstrip("\n") + "\n", encoding="utf-8")
     print(f"done: {out} ({len(text)}자 → {len(result)}자)")
     return 0

@@ -56,7 +56,7 @@ Claude Code 안에서 아래 두 줄을 차례로 입력합니다.
 
 말로 해도 됩니다: "이 글 제미나이로 다듬어줘", "Gemini 키 바꿔줘", "Pro 모델로 바꿔줘".
 
-윤문만 하고 싶으면 `/humanize`, AI 티가 얼마나 있는지만 보려면 `/humanize-scan`을 쓰세요.
+윤문 엔진의 다른 명령(`/humanize`, `/humanize-scan`, `/humanize-redo`)도 함께 설치되지만, 이 명령들은 `python3`라는 이름의 Python을 찾습니다. 윈도우에서는 대개 그 이름이 없어서 품질 검사가 빠진 채로 돕니다. 윈도우에서는 `/polish`를 쓰세요.
 
 ## 키는 어디에 저장되나요?
 

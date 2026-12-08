@@ -173,11 +173,47 @@ class PolishCliTests(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertFalse(self.out.exists())
 
+    def test_timeout_retried_then_network_error(self):
+        code, m, err = self.run_cli([TimeoutError("timed out")] * 4)
+        self.assertEqual(code, 1)
+        self.assertEqual(m.call_count, 4)
+        self.assertNotIn("파일", err)
+        self.assertIn("Gemini", err)
+        self.assertFalse(self.out.exists())
+
+    def test_connection_reset_then_ok(self):
+        import http.client
+        body = json.dumps(ok_response("좋음")).encode()
+        code, m, _ = self.run_cli([ConnectionResetError(), http.client.IncompleteRead(b""), FakeResp(body)])
+        self.assertEqual(code, 0)
+        self.assertEqual(m.call_count, 3)
+
+    def test_non_json_body(self):
+        code, _, err = self.run_cli([FakeResp(b"<html>oops</html>")] * 4)
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(self.out.exists())
+
     def test_missing_key_exit_2(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(gp, "config_path", return_value=Path(self.d.name) / "nope.json"):
             code, m, _ = self.run_cli([])
         self.assertEqual(code, 2)
         self.assertEqual(m.call_count, 0)
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class DocTests(unittest.TestCase):
+    def test_skill_has_no_cross_call_shell_vars(self):
+        # Claude Code's Bash tool does not keep variables between calls.
+        skill = (ROOT / "skills" / "polish" / "SKILL.md").read_text(encoding="utf-8")
+        for bad in ('PS="', '"$PS/', "R=_workspace", "$R/"):
+            self.assertNotIn(bad, skill)
+
+    def test_readme_does_not_promote_python3_only_commands(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("/humanize-scan`을 쓰세요", readme)
 
 
 if __name__ == "__main__":
