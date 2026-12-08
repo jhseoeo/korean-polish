@@ -1,0 +1,10 @@
+Vendored from https://github.com/epoko77-ai/im-not-ai
+Commit: 382d899  Version: humanize-korean 2.4.8  License: MIT
+
+Copied unchanged:
+  skills/humanize/  skills/humanize-korean/  skills/humanize-redo/  skills/humanize-scan/
+  agents/  scripts/
+
+Do not edit these paths. To update: replace them with the same paths from a newer
+upstream checkout, then update this file and the version in .claude-plugin/*.json.
+Everything else (skills/polish/, tests/, README.md) belongs to korean-polish.

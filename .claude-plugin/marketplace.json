@@ -1,0 +1,13 @@
+{
+  "name": "korean-polish",
+  "owner": { "name": "jhseoeo" },
+  "metadata": { "description": "한글 윤문 + Gemini 다듬기 플러그인", "version": "0.1.0" },
+  "plugins": [
+    {
+      "name": "korean-polish",
+      "source": "./",
+      "description": "AI가 쓴 한글을 humanize-korean으로 윤문하고 Gemini로 다듬는 /polish 명령 (humanize-korean v2.4.8 포함)",
+      "version": "0.1.0"
+    }
+  ]
+}
