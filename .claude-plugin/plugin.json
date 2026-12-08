@@ -1,7 +1,7 @@
 {
   "name": "korean-polish",
-  "version": "0.1.0",
-  "description": "AI가 쓴 한글을 humanize-korean으로 윤문한 뒤 Gemini로 한 번 더 자연스럽게 다듬습니다. 내용이 바뀐 문장은 원래대로 되돌립니다.",
+  "version": "0.2.0",
+  "description": "AI가 쓴 한글을 글 종류(이력서·칼럼·메일 등 20종)에 맞춰 humanize-korean 윤문과 Gemini로 다듬습니다. 형식이나 내용이 바뀐 곳은 원래대로 되돌립니다.",
   "author": { "name": "jhseoeo" },
   "homepage": "https://github.com/jhseoeo/korean-polish",
   "repository": "https://github.com/jhseoeo/korean-polish",

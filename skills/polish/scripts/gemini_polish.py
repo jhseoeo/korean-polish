@@ -2,16 +2,21 @@
 
 Subcommands:
   setup-key                         read an API key from stdin and save it to the user config
+  genres                            list genre profiles (id, family, humanize mode, names)
+  check-structure --before A --after B   same HTML tags / markdown block skeleton? (exit 5 if not)
   strip --in A --out B              copy A to B without the trailing HUMANIZE-SUMMARY block
   status                            show whether a key is set (masked) and which model is used
-  polish --in A --out B [--model M] polish text file A with Gemini, write B
+  polish --in A --out B [--model M] [--genre ID] polish text file A with Gemini, write B
 
-Exit codes: 0 ok, 1 other error, 2 key problem, 3 quota/rate limit, 4 blocked/truncated/empty.
+Exit codes: 0 ok, 1 other error, 2 key problem, 3 quota/rate limit, 4 blocked/truncated/empty,
+5 structure differs, 6 genre must not be polished.
 The API key is never printed in full.
 """
 from __future__ import annotations
 
 import argparse
+import re
+from dataclasses import dataclass
 import http.client
 import json
 import os
@@ -21,7 +26,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_MODEL = "gemini-4-hydrogen"
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MAX_TRIES = 4
 TIMEOUT_SEC = 300
@@ -33,10 +38,26 @@ SYSTEM_INSTRUCTION = """당신은 한국어를 모국어로 쓰는 노련한 편
 - 사실, 숫자, 이름, 인용, 주장은 하나도 빠뜨리거나 바꾸지 않습니다.
 - 정보를 새로 덧붙이거나 지우지 않습니다. 예시·설명·결론을 추가하지 않습니다.
 - 문단 나눔과 마크다운 형식(제목, 목록, 강조, 링크)을 그대로 유지합니다.
+- 입력이 HTML이면 태그와 속성(data-id 등)을 한 글자도 바꾸지 않고, 태그 사이의 글자만 다듬습니다.
 - 글의 어조(존댓말/반말, 문어체/구어체)와 장르를 유지합니다.
 - 번역투, 어색한 피동, 기계적인 나열, 상투적인 표현을 자연스럽게 고칩니다.
 
 다듬은 글 본문만 출력합니다. 설명, 머리말, 따옴표, 코드 블록으로 감싸지 않습니다."""
+
+
+GENRES_DIR = Path(__file__).resolve().parent.parent / "genres"
+
+
+@dataclass
+class Genre:
+    id: str
+    names: list
+    family: str
+    humanize: str
+    humanize_genre: str
+    tells: str
+    polish: str
+    rules: str
 
 
 class PolishError(Exception):
@@ -101,9 +122,87 @@ def strip_summary(text: str) -> str:
     return text[:i].rstrip() + "\n"
 
 
-def build_request(text: str, model: str) -> dict:
+def _parse_genre(path: Path) -> Genre:
+    raw = path.read_text(encoding="utf-8")
+    head, _, body = raw.partition("\n---\n")
+    meta = {}
+    for line in head.splitlines():
+        k, sep, v = line.partition(":")
+        if sep:
+            meta[k.strip()] = v.strip()
+    return Genre(
+        id=meta.get("id", path.stem),
+        names=[n.strip() for n in meta.get("names", "").split(",") if n.strip()],
+        family=meta.get("family", ""),
+        humanize=meta.get("humanize", "skip"),
+        humanize_genre=meta.get("humanize_genre", ""),
+        tells=meta.get("tells", "none"),
+        polish=meta.get("polish", "yes"),
+        rules=body.strip(),
+    )
+
+
+def list_genres() -> list:
+    return [_parse_genre(p) for p in sorted(GENRES_DIR.glob("*.md")) if not p.name.startswith("_")]
+
+
+def load_genre(gid: str) -> Genre:
+    p = GENRES_DIR / f"{gid}.md"
+    if gid.startswith("_") or not p.is_file():
+        ids = ", ".join(g.id for g in list_genres())
+        raise PolishError(1, f"글 종류 '{gid}'를 찾을 수 없습니다. 가능한 값: {ids}")
+    return _parse_genre(p)
+
+
+def system_instruction(genre: Genre | None = None) -> str:
+    if genre is None:
+        return SYSTEM_INSTRUCTION
+    parts = [SYSTEM_INSTRUCTION, f"[글 종류: {genre.names[0] if genre.names else genre.id}]\n{genre.rules}"]
+    if genre.tells == "common":
+        parts.append((GENRES_DIR / "_common-tells.md").read_text(encoding="utf-8").strip())
+    return "\n\n".join(parts)
+
+
+HTML_TAG = re.compile(r"<[^>]+>")
+MD_LIST = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+")
+
+
+def structure(text: str, is_html: bool) -> list:
+    if is_html:
+        return [" ".join(t.split()) for t in HTML_TAG.findall(text)]
+    sk, in_fence = [], False
+    for block in re.split(r"\n\s*\n", text.strip()):
+        lines = block.splitlines()
+        first = lines[0].lstrip() if lines else ""
+        if first.startswith("```"):
+            sk.append("code")
+            continue
+        if first.startswith("#"):
+            sk.append("h" + str(len(first) - len(first.lstrip("#"))))
+            lines = lines[1:]
+            if not lines:
+                continue
+        items = [MD_LIST.match(l) for l in lines]
+        if any(items):
+            sk.append("list:" + ",".join(f"{len(m.group(1))}{'o' if m.group(2)[0].isdigit() else 'u'}" for m in items if m))
+        elif all(l.lstrip().startswith("|") for l in lines):
+            sk.append(f"table:{len(lines)}")
+        else:
+            sk.append("p")
+    return sk
+
+
+def check_structure(before: str, after: str, is_html: bool) -> list:
+    a, b = structure(before, is_html), structure(after, is_html)
+    if a == b:
+        return []
+    import difflib
+    return [l for l in difflib.unified_diff(a, b, "before", "after", lineterm="", n=0) if not l.startswith("@@")]
+
+
+def build_request(text: str, model: str, genre: Genre | None = None) -> dict:
     return {
-        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "systemInstruction": {"parts": [{"text": system_instruction(genre)}]},
         "contents": [{"role": "user", "parts": [{"text": text}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 65536},
     }
@@ -134,8 +233,8 @@ def _error_body(e: urllib.error.HTTPError) -> str:
         return ""
 
 
-def call_gemini(text: str, model: str, key: str) -> str:
-    data = json.dumps(build_request(text, model)).encode("utf-8")
+def call_gemini(text: str, model: str, key: str, genre: Genre | None = None) -> str:
+    data = json.dumps(build_request(text, model, genre)).encode("utf-8")
     url = API_URL.format(model=model)
     last = ""
     for attempt in range(MAX_TRIES):
@@ -208,7 +307,17 @@ def cmd_status() -> int:
     return 0 if key else 2
 
 
-def cmd_polish(inp: str, out: str, model: str | None) -> int:
+def cmd_polish(inp: str, out: str, model: str | None, genre_id: str | None = None) -> int:
+    genre = None
+    if genre_id:
+        try:
+            genre = load_genre(genre_id)
+        except PolishError as e:
+            print(e.msg, file=sys.stderr)
+            return e.code
+        if genre.polish == "refuse":
+            print(f"'{genre.names[0]}' 같은 글은 다듬지 않습니다. {genre.rules}", file=sys.stderr)
+            return 6
     key, _ = load_key()
     if not key:
         print("Gemini API 키가 등록되어 있지 않습니다.", file=sys.stderr)
@@ -219,7 +328,7 @@ def cmd_polish(inp: str, out: str, model: str | None) -> int:
         print(f"파일을 읽지 못했습니다: {e}", file=sys.stderr)
         return 1
     try:
-        result = call_gemini(text, model or load_model(), key)
+        result = call_gemini(text, model or load_model(), key, genre)
     except PolishError as e:
         print(e.msg, file=sys.stderr)
         return e.code
@@ -241,6 +350,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--in", dest="inp", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--model")
+    p.add_argument("--genre")
+    sub.add_parser("genres")
+    cs = sub.add_parser("check-structure")
+    cs.add_argument("--before", required=True)
+    cs.add_argument("--after", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "setup-key":
         return cmd_setup_key()
@@ -251,7 +365,21 @@ def main(argv: list[str] | None = None) -> int:
         Path(a.out).write_text(body, encoding="utf-8")
         print(f"done: {a.out}")
         return 0
-    return cmd_polish(a.inp, a.out, a.model)
+    if a.cmd == "genres":
+        for g in list_genres():
+            print(f"{g.id}\t{g.family}\thumanize={g.humanize}{('/' + g.humanize_genre) if g.humanize_genre else ''}\t{', '.join(g.names)}")
+        return 0
+    if a.cmd == "check-structure":
+        is_html = a.before.lower().endswith((".html", ".htm"))
+        diff = check_structure(Path(a.before).read_text(encoding="utf-8-sig"),
+                               Path(a.after).read_text(encoding="utf-8-sig"), is_html)
+        if not diff:
+            print("structure: same")
+            return 0
+        print("structure: DIFFERENT")
+        print("\n".join(diff))
+        return 5
+    return cmd_polish(a.inp, a.out, a.model, a.genre)
 
 
 if __name__ == "__main__":

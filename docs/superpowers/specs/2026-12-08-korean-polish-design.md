@@ -97,3 +97,19 @@ korean-polish/
 - Vendor latest upstream (v2.4.8 @ 382d899), not the older v2.3.2 copy in myWrtn.
 - Key stored in a per-user config file rather than asking users to set Windows env vars.
 - Default Gemini model and prompt wording.
+
+## Revision 2026-12-08 — genre profiles (v0.2.0)
+
+Why: résumés and other bullet-style documents break under humanize-korean's prose rules
+(sentence-length mixing, ending variation). User chose per-genre profiles over a new humanizer.
+
+- `skills/polish/genres/{id}.md`: header (`names`, `family`, `humanize: full|skip`,
+  `humanize_genre`, `tells: common|none`, `polish: yes|refuse`) + Korean rules appended to the
+  Gemini system instruction. 20 genres in 5 families (prose / bullet / practical / fiction / legal).
+- `humanize: full` genres run humanize-korean with the mapped upstream genre; `skip` genres go
+  straight to Gemini with `_common-tells.md` (format-independent taxonomy items: A, B-1/2, D, F, I-6/7, J).
+- `legal` is refused (exit 6). `check-structure` (exit 5) enforces identical HTML tags/attributes
+  or markdown block skeleton; mismatches are reverted to the input.
+- Default model changed to `gemini-4-hydrogen` (free tier; earlier `gemini-3.8-flash` call was based on a
+  misread of the models page — Gemini 4 models are Stable). `gemini-4-argon` is deprecated and routes to
+  `gemini-4-carbon` from 2026-12-15; carbon is the recommended paid model.
