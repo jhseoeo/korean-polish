@@ -8,9 +8,16 @@
       "fail_above": 35
     },
     {
-      "name": "문서·블로그",
+      "name": "README·개발 문서",
+      "paths": ["README.md", "docs/**/*.md"],
+      "genre": "tech-doc",
+      "fail_above": 30
+    },
+    {
+      "name": "블로그",
       "paths": ["content/**/*.md"],
       "genre": "blog",
+      "run_on": "normal",
       "fail_above": 30
     }
   ],

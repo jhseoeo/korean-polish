@@ -75,6 +75,10 @@ def load_config(project: Path, path: str | None) -> tuple[dict, Path]:
         if not isinstance(v, list) or not all(isinstance(x, dict) and x.get("paths") for x in v):
             raise ConfigError(f"'{key}'는 paths가 있는 객체들의 목록이어야 합니다")
         cfg[key] = v
+    for t in cfg["text"]:
+        ro = t.get("run_on")
+        if ro is not None and ro != "auto" and ro not in ks.RUN_ON_PROFILES:
+            raise ConfigError(f"text[].run_on 은 auto, {', '.join(ks.RUN_ON_PROFILES)} 중 하나여야 합니다: {ro}")
     if not cfg["text"] and not cfg["ui"]:
         raise ConfigError("검사할 'text'나 'ui' 항목이 없습니다")
     return cfg, p
@@ -90,8 +94,17 @@ def _rel(project: Path, p: str) -> str:
 def _top_items(r: dict, n: int = 3) -> list:
     its = [i for i in r["items"] if i["weight"] and i["score"] and i["hit_count"]]
     its.sort(key=lambda i: -(i["score"] * i["weight"]))
-    return [{"label": i["label"], "score": i["score"], "hits": i["hit_count"],
+    return [{"key": i["key"], "label": i["label"], "score": i["score"], "hits": i["hit_count"],
              "first": (i["hits"][0] if i["hits"] else None)} for i in its[:n]]
+
+
+def _run_on(r: dict) -> dict | None:
+    """쉼표로 길게 이어 쓴 줄: 줄 번호와 처방."""
+    it = next((i for i in r["items"] if i["key"] == "comma_run_on"), None)
+    if not it or not it["hits"]:
+        return None
+    fix = it["hits"][0].get("rule", "").rsplit("→", 1)[-1].strip()
+    return {"lines": [h["line"] for h in it["hits"]], "fix": fix, "first": it["hits"][0]}
 
 
 def scan_text(project: Path, entry: dict, exclude: list) -> dict:
@@ -113,13 +126,15 @@ def scan_text(project: Path, entry: dict, exclude: list) -> dict:
         for p in paths:
             try:
                 doc = ks.load_doc(p, kind=entry.get("kind"), json_keys=entry.get("json_keys"))
-                results.append(ks.score_doc(doc, entry.get("genre"), entry.get("lang", "auto"), bool(entry.get("kiwi"))))
+                results.append(ks.score_doc(doc, entry.get("genre"), entry.get("lang", "auto"), bool(entry.get("kiwi")),
+                                            entry.get("run_on")))
             except ks.InputError as e:
                 errors.append({"path": _rel(project, p), "error": str(e)})
         ag = ks.aggregate(results)
         out.update(status="ok", total=ag["total"], grade=ag["grade"], errors=errors,
                    file_results=[{"path": _rel(project, r["path"]), "lang": r["lang"], "total": r["total"],
-                                  "grade": r["grade"], "units": r["units"], "top": _top_items(r)} for r in results])
+                                  "grade": r["grade"], "units": r["units"], "top": _top_items(r), "run_on": _run_on(r)}
+                                 for r in results])
     fa = entry.get("fail_above")
     out["over"] = bool(fa is not None and out["total"] is not None and out["total"] > fa)
     return out
@@ -291,6 +306,10 @@ def fmt_report(r: dict) -> str:
             if f["top"] and f["top"][0]["first"]:
                 h = f["top"][0]["first"]
                 out.append(f"      예) {h['line']}:{h['col']}{' #' + h['data_id'] if h.get('data_id') else ''}  {h['text']}")
+            ro = f.get("run_on")
+            if ro:
+                ls = ", ".join(str(x) for x in ro["lines"][:10]) + (" …" if len(ro["lines"]) > 10 else "")
+                out.append(f"      쉼표로 길게 이어 쓴 줄 {len(ro['lines'])}개 ({ls}번 줄) → {ro['fix']}")
         for g in t.get("groups", []):
             out.append(f"    {g['group']} ({g['lines']}줄): {g['score']:.0f}{_delta_str(g.get('delta'))} · 캐릭터 안 겹침 "
                        f"{g['intra_overlap']:.0%} · 캐릭터 간 유사 {g['cross_similar']:.0%} · 시작어 '{g['top_opener']['text']}'"

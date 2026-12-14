@@ -191,6 +191,155 @@ class SampleSeparationTests(unittest.TestCase):
         self.assertGreaterEqual(len(r["categories"]), 4)
 
 
+OWNER_RUN_ON = (
+    "Claude Code 플러그인 (2026, 개인, GitHub 공개)\n"
+    "• 프로젝트마다 만들던 하네스 부품을 플러그인으로 분리해 재사용. clflmgr(첫 시도는 경고로 막고 재시도는 통과시키는 "
+    "소프트 게이트 훅), korean-polish(한글 AI 티 윤문, im-not-ai 기반), claudeer(세션이 멈추면 폰으로 알리는 마스코트).\n"
+)
+OWNER_FIXED = (
+    "Claude Code 플러그인 (2026, 개인, GitHub 공개)\n"
+    "• 프로젝트마다 만들던 하네스 부품을 플러그인으로 분리해 재사용\n"
+    "  - clflmgr: 첫 시도는 경고로 막고 재시도는 통과시키는 소프트 게이트 훅\n"
+    "  - korean-polish: 한글 AI 티 윤문 (im-not-ai 기반)\n"
+    "  - claudeer: 세션이 멈추면 폰으로 알리는 마스코트\n"
+)
+FOUR_ITEMS = ("- 운영 업무: 배포 파이프라인을 직접 설계하고 관리, 장애 대응 절차와 회고 양식을 문서로 정리, "
+              "신규 입사자 온보딩 자료와 실습 과제를 작성, 클라우드 비용 대시보드를 만들어 팀에 공유.\n")
+LONG_PROSE = ("그해 여름 우리는 낡은 서버를 새 클러스터로 옮기는 일, 밤마다 울리는 장애 알림을 하나씩 정리하는 일, "
+              "새로 들어온 신입 개발자 두 명에게 배포 절차를 처음부터 가르치는 일, 석 달째 미뤄 둔 비용 보고서를 쓰는 일, "
+              "그리고 오래된 문서를 고치는 일을 한꺼번에 떠안았다. 다 끝내는 데 두 달이 걸렸다.\n")
+
+
+class CommaRunOnTests(unittest.TestCase):
+    def run_on(self, text, kind="md", **kw):
+        return item(score_text(text, kind, **kw), "comma_run_on")
+
+    def test_owner_example_resume_points_at_line_with_fix(self):
+        it = self.run_on(OWNER_RUN_ON, genre="resume")
+        self.assertEqual(it["hit_count"], 1)
+        self.assertEqual(it["weight"], 0.10)
+        h = it["hits"][0]
+        self.assertEqual(h["line"], 2)
+        self.assertIn("'이름(설명)' 3개", h["rule"])
+        self.assertIn("머리말 뒤 나열", h["rule"])
+        self.assertTrue(h["rule"].endswith("하위 불릿으로 나누기"))
+        self.assertEqual(it["score"], 100.0)
+
+    def test_owner_fixed_version_is_clean(self):
+        for g in ("resume", "tech-doc", None):
+            it = self.run_on(OWNER_FIXED, genre=g)
+            self.assertEqual(it["hit_count"], 0, g)
+            self.assertEqual(it["score"], 0.0, g)
+
+    def test_fixing_the_line_lowers_total(self):
+        before = score_text(OWNER_RUN_ON, "md", genre="resume")["total"]
+        after = score_text(OWNER_FIXED, "md", genre="resume")["total"]
+        self.assertLess(after, before)
+
+    def test_genre_sets_strength_and_fix(self):
+        strict = self.run_on(OWNER_RUN_ON, genre="resume")
+        prose = self.run_on(OWNER_RUN_ON, genre="essay")
+        off = self.run_on(OWNER_RUN_ON, genre="fiction")
+        self.assertEqual(prose["weight"], 0.03)
+        self.assertEqual(prose["hit_count"], 1)
+        self.assertTrue(prose["hits"][0]["rule"].endswith("문장 나누기"))
+        self.assertIn("문장", prose["detail"])
+        self.assertEqual(off["weight"], 0.0)
+        self.assertIsNone(off["score"])
+        self.assertEqual(off["hit_count"], 0)
+        self.assertGreater(strict["weight"], prose["weight"])
+        self.assertEqual(self.run_on(OWNER_RUN_ON, genre="email")["weight"], 0.06)
+
+    def test_mid_length_list_caught_only_in_structured_writing(self):
+        self.assertEqual(self.run_on(FOUR_ITEMS, genre="resume")["hit_count"], 1)
+        self.assertEqual(self.run_on(FOUR_ITEMS, genre="email")["hit_count"], 0)
+        self.assertEqual(self.run_on(FOUR_ITEMS, genre="essay")["hit_count"], 0)
+
+    def test_prose_catches_only_very_long_sentences(self):
+        it = self.run_on(LONG_PROSE, "text", genre="essay")
+        self.assertEqual(it["hit_count"], 1)
+        marked = re.search(r"\[(.*)\]", it["hits"][0]["text"]).group(1)
+        self.assertTrue(marked.startswith("그해 여름"))
+        self.assertTrue(marked.endswith("떠안았다."))  # 문장 단위: 다음 문장은 표시 밖
+        short = "우리는 서버를 옮기는 일, 알림을 정리하는 일, 신입에게 배포를 가르치는 일, 보고서를 쓰는 일을 떠안았다."
+        self.assertEqual(self.run_on(short, "text", genre="essay")["hit_count"], 0)
+
+    def test_negatives_tags_tables_code_addresses_dates(self):
+        neg = "\n".join([
+            "- Go, Python, TypeScript, Kubernetes, Terraform, AWS EKS, ArgoCD, Prometheus, Grafana, Datadog",
+            "- 사용 기술: Go 언어와 Fiber 프레임워크, Redis 캐시 클러스터, MySQL 8 읽기 복제본, Kubernetes 위 Istio 서비스 메시",
+            "- 키워드: optimistic concurrency control, idempotent retry handler, transactional outbox pattern, event sourcing",
+            "- 서울특별시 강남구 테헤란로 123, 4층 402호, 06234",
+            "- 2021.03 ~ 2022.02, 2022.03 ~ 2023.12, 2024.01 ~ 현재",
+            "- 매출 1,234,567원, 비용 987,654원, 이익 246,913원",
+            "- Python, Go, TS",
+            "",
+            "| 이름 | 설명, 비고, 메모 | 담당자, 부서, 연락처, 위치 |",
+            "|---|---|---|",
+            "| clflmgr | 첫 시도는 경고로 막고, 재시도는 통과, 소프트 게이트 훅 | 개인, 플러그인, GitHub 공개 |",
+            "",
+            "```",
+            "merge(first_value, second_value, third_value, fourth_value, fifth_value, sixth_value)",
+            "```",
+        ]) + "\n"
+        it = self.run_on(neg, genre="resume")
+        self.assertEqual(it["hit_count"], 0, it["hits"])
+
+    def test_inline_code_line_is_skipped(self):
+        t = "- 호출: result = merge(first, second, third); return filter(result, key, value, default_value, other);\n"
+        self.assertEqual(self.run_on(t, genre="tech-doc")["hit_count"], 0)
+
+    def test_english_positive_and_negative(self):
+        pos = ("- Split shared harness parts into plugins: clflmgr (a soft-gate hook that blocks the first attempt "
+               "with a warning), korean-polish (Korean AI-tell polishing based on im-not-ai), claudeer (a mascot "
+               "that pings your phone when a session stalls).\n- Skills: Go, Python, TypeScript, Kubernetes, AWS\n")
+        it = self.run_on(pos, genre="resume", lang="en")
+        self.assertEqual(it["hit_count"], 1)
+        self.assertEqual(it["hits"][0]["line"], 1)
+        self.assertIn("단어", it["hits"][0]["rule"])
+        neg = "- Built CI, wrote docs, and ran on-call.\n- Go, Python, TypeScript, Kubernetes, Terraform, AWS, GCP\n"
+        self.assertEqual(self.run_on(neg, genre="resume", lang="en")["hit_count"], 0)
+
+    def test_html_list_item_points_at_raw_line_and_data_id(self):
+        raw = ('<ul>\n<li data-id="a1">짧은 항목</li>\n<li data-id="b2">프로젝트마다 만들던 하네스 부품을 플러그인으로 분리해 재사용. '
+               'clflmgr(첫 시도는 경고로 막고 재시도는 통과시키는 소프트 게이트 훅), korean-polish(한글 AI 티 윤문, '
+               'im-not-ai 기반), claudeer(세션이 멈추면 폰으로 알리는 마스코트).</li>\n</ul>')
+        it = self.run_on(raw, "html", genre="resume")
+        self.assertEqual(it["hit_count"], 1)
+        self.assertEqual(it["hits"][0]["line"], 3)
+        self.assertEqual(it["hits"][0]["data_id"], "b2")
+
+    def test_no_genre_list_document_is_strict(self):
+        it = self.run_on("- 짧은 항목 하나\n" + FOUR_ITEMS + "- 또 다른 짧은 항목\n")
+        self.assertIn("하위 불릿", it["detail"])
+        self.assertEqual(it["hit_count"], 1)
+
+    def test_bullet_dot_lines_count_as_list(self):
+        doc = ks.extract("• 첫 항목입니다\n• 둘째 항목입니다\n", "md")
+        self.assertEqual(len(doc.list_starts), 2)
+        self.assertNotIn("•", doc.plain)
+
+    def test_run_on_override_and_bad_value(self):
+        it = self.run_on(OWNER_RUN_ON, genre="resume", run_on="off")
+        self.assertEqual(it["weight"], 0.0)
+        self.assertEqual(it["hit_count"], 0)
+        self.assertEqual(self.run_on(OWNER_RUN_ON, genre="fiction", run_on="strict")["hit_count"], 1)
+        with self.assertRaises(ks.InputError):
+            score_text(OWNER_RUN_ON, "md", run_on="loud")
+
+    def test_cli_shows_line_and_fix(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.md"
+            p.write_text(OWNER_RUN_ON, encoding="utf-8")
+            code, out, _ = run_cli(["score", str(p), "--genre", "resume"])
+            self.assertEqual(code, 0)
+            self.assertIn("쉼표로 길게 이어 쓴 줄: 1/2줄", out)
+            self.assertRegex(out, r"2:3 .*clflmgr")
+            self.assertIn("→ 하위 불릿으로 나누기", out)
+            code, out, _ = run_cli(["score", str(p), "--genre", "resume", "--run-on", "off"])
+            self.assertIn("이 글 종류에서는 검사하지 않음", out)
+
+
 class CompareTests(unittest.TestCase):
     def test_before_after_delta_and_new_hits(self):
         before = "회의 결과를 정리했다. 다음 주에 다시 모인다. 비용은 그대로다. 일정은 조금 밀렸다."

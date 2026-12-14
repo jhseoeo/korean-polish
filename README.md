@@ -113,7 +113,7 @@ python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설
   "name": "resume",
   "text": [
     {"name": "이력서·경력기술서", "paths": ["resume/ko/src/*.html"], "genre": "resume", "fail_above": 35},
-    {"name": "영문 이력서", "paths": ["resume/en/src/*.html"], "lang": "en", "fail_above": 35}
+    {"name": "영문 이력서", "paths": ["resume/en/src/*.html"], "lang": "en", "genre": "resume", "fail_above": 35}
   ]
 }
 ```
@@ -140,7 +140,8 @@ python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설
   "exclude": ["**/*.test.*", "**/fixtures/**"],
   "text": [
     {"name": "번역 문구", "paths": ["src/locales/ko/*.json", "src/locales/en/*.json"], "fail_above": 35},
-    {"name": "문서·블로그", "paths": ["content/**/*.md"], "genre": "blog", "fail_above": 30}
+    {"name": "README·개발 문서", "paths": ["README.md", "docs/**/*.md"], "genre": "tech-doc", "fail_above": 30},
+    {"name": "블로그", "paths": ["content/**/*.md"], "genre": "blog", "run_on": "normal", "fail_above": 30}
   ],
   "ui": [{"name": "앱 화면", "paths": ["src/components", "src/pages"], "fail_above": 15}]
 }
@@ -150,7 +151,8 @@ python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설
 |---|---|
 | `text[].paths` | 파일·폴더·glob(`**` 가능). `.html .md .txt .json .xml` |
 | `text[].mode` | `text`(기본, 글 점수) 또는 `lines`(대사 묶음) |
-| `text[].genre` | 글 종류 id(`resume`, `column` …). 개조식이면 문장 길이·종결 반복 항목을 뺌. 생략하면 목록 위주 문서를 개조식으로 봄 |
+| `text[].genre` | 글 종류 id(`resume`, `column` …). 개조식이면 문장 길이·종결 반복 항목을 뺌. 쉼표 나열 줄 검사 강도도 정함. 생략하면 목록 위주 문서를 개조식으로 봄 |
+| `text[].run_on` | 쉼표 나열 줄 검사 강도를 장르와 다르게: `strict`·`normal`·`prose`·`off` |
 | `text[].json_keys` | JSON에서 이 키 아래 문자열만 검사. 생략하면 한글이 든 문자열(영어는 세 단어 이상) 전부 |
 | `text[].group`, `label_key` | 대사 묶음의 캐릭터 나누기: `file`(기본, 파일=캐릭터, 이름은 `label_key` 값) · `top`(최상위 키) · `key:speaker`(이 키 값) |
 | `text[].lang`, `kind`, `kiwi` | 언어·파일 형식 강제, 형태소 항목 사용 |
@@ -178,9 +180,40 @@ python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설
 | | 같은 종결어미 4연속 | 3 | im-not-ai E-2 |
 | 담화 23% | 과장된 의미 부여·상투 결론(혁신적, 시사하는 바가 크다, ~할 때입니다 …) | 13 | im-not-ai D-1·2·4·6·8·9, A-21·23, Slop 어조 |
 | | 같은 대상 바꿔 부르기(이 기업 → 해당 회사) | 10 | Wikipedia elegant variation, Slop 정보 밀도 |
+| 구조(추가) | 쉼표로 길게 이어 쓴 줄(한 불릿에 `이름(설명), 이름(설명), …`) | 개조식 10 · 실용문·장르 없음 6 · 산문 3 · 창작·법률 0 | korean-polish 자체 규칙(아래 「쉼표로 길게 이어 쓴 줄」) |
 | 형태(`--kiwi`) | 의존명사 띄어쓰기, 품사 3-gram 다양도 | 3, 4 | KatFishNet 띄어쓰기·품사 조합. `pip install kiwipiepy` 필요, 기본은 꺼짐 |
 
-영어 글은 em dash, AI 어휘(delve, tapestry, testament, pivotal …), not X but Y, Additionally/Moreover로 여는 문장, rule of three, 반복 3-gram, 문장 길이 분산, 과장(stands as a testament, plays a pivotal role …)을 봅니다.
+층위 비율(15%·27%·35%·23%)은 앞의 14개 항목 기준이고, 쉼표 나열 줄 항목은 그 위에 더해집니다(총점은 가중 평균이라 걸린 곳이 없는 글은 총점이 조금 내려갑니다).
+
+영어 글은 em dash, AI 어휘(delve, tapestry, testament, pivotal …), not X but Y, Additionally/Moreover로 여는 문장, rule of three, 반복 3-gram, 문장 길이 분산, 과장(stands as a testament, plays a pivotal role …), 쉼표 나열 줄을 봅니다.
+
+#### 쉼표로 길게 이어 쓴 줄
+
+에이전트가 쓴 글에서 자주 보이는, 한 줄(불릿 하나)에 항목을 쉼표로 줄줄이 이어 붙인 줄을 짚습니다.
+
+```
+• 프로젝트마다 만들던 하네스 부품을 플러그인으로 분리해 재사용. clflmgr(첫 시도는 경고로 막고 재시도는 통과시키는 소프트 게이트 훅), korean-polish(한글 AI 티 윤문, im-not-ai 기반), claudeer(세션이 멈추면 폰으로 알리는 마스코트).
+```
+
+정돈된 글이면 이렇게 나누라고 처방합니다(`/polish`가 이 단계를 직접 합니다):
+
+```
+• 프로젝트마다 만들던 하네스 부품을 플러그인으로 분리해 재사용
+  - clflmgr: 첫 시도는 경고로 막고 재시도는 통과시키는 소프트 게이트 훅
+  - korean-polish: 한글 AI 티 윤문 (im-not-ai 기반)
+  - claudeer: 세션이 멈추면 폰으로 알리는 마스코트
+```
+
+| 글 계열 (genre) | 강도 | 단위 | 잡는 기준 (한글은 공백 뺀 글자, 영어는 단어) | 처방 |
+|---|---|---|---|---|
+| 개조식 (`resume`, `tech-doc`, `slides`, `proposal`, `work-report`), 또는 genre 없이 목록이 60%+인 문서 | strict | 줄 | `이름(설명)` 2개+ 이고 40자(18단어)+, 또는 내용 항목(3어절+) 3개+를 포함한 4항목+ 이고 70자(30단어)+ | 하위 불릿으로 나누기 |
+| 실용문 (`email`, `notice` …), genre 없음 | normal | 줄 | `이름(설명)` 3개+·50자+, 또는 내용 항목 3개+·4항목+·90자+ | 줄이나 하위 불릿으로 나누기 |
+| 산문 (`essay`, `column`, `blog`, `report` …) | prose | 문장 | `이름(설명)` 3개+·60자+, 또는 내용 항목 4개+·110자+ | 문장 나누기(불릿 새로 만들지 않음) |
+| 창작·법률 (`fiction`, `legal`) | off | — | 검사 안 함 | — |
+
+짧은 태그 나열(`Python, Go, TS`, `Go, Redis, MySQL, Kubernetes(EKS)`), `키워드:`·`기술 스택:` 줄, 표 행, 코드, 주소·날짜·숫자(1,000) 나열은 잡지 않습니다. 점수는 걸린 줄 비율(개조식은 8%면 100점)과 걸린 줄 수(개조식 5줄이면 100점) 중 큰 쪽입니다. 장르와 다르게 보려면 `--run-on strict|normal|prose|off`나 설정의 `"run_on"`을 씁니다.
+
+실제 글로 잰 오탐 정도(2026-12, 실제 이력서 저장소): 이력서·경력기술서 HTML 3개(181줄, `genre: resume`)에서 3줄이 걸렸고 셋 다 `A(설명), B(설명), C(설명)` 꼴이거나 5항목 이상을 한 줄에 이은 줄이었습니다. 기술 스택 나열·날짜·"A, B, C 중 하나" 같은 짧은 나열은 걸리지 않았습니다.
 
 대사 묶음(`lines`)은 캐릭터마다 캐릭터 안 겹침(비슷한 대사이거나 3줄 넘게 반복된 구절), 캐릭터 간 유사 문장(말투만 바꾼 같은 문장), 가장 많은 시작어·맺음말의 비중, 느낌표 비율을 재고, 여러 캐릭터가 함께 쓰는 표현을 따로 보여 줍니다.
 
@@ -190,16 +223,16 @@ python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설
 
 | 샘플 | 총점 | 등급 | 쉼표 제거 후 |
 |---|---|---|---|
-| ko/human_blog.md | 3.0 | 낮음 | 3.0 |
-| ko/human_column.md | 6.3 | 낮음 | 3.6 |
-| ko/human_report.md | 2.3 | 낮음 | 2.3 |
+| ko/human_blog.md | 2.9 | 낮음 | 2.9 |
+| ko/human_column.md | 5.9 | 낮음 | 3.4 |
+| ko/human_report.md | 2.2 | 낮음 | 2.2 |
 | ko/human_resume.html | 0.0 | 낮음 | 0.0 |
-| ko/ai_blog.md | 45.4 | 높음 | 34.3 |
-| ko/ai_column.md | 66.9 | 매우 높음 | 56.1 |
-| ko/ai_report.md | 52.4 | 매우 높음 | 42.7 |
-| ko/ai_resume.html | 47.7 | 높음 | 37.4 |
-| en/human_essay.md | 4.0 | 낮음 | 2.8 |
-| en/ai_essay.md | 65.8 | 매우 높음 | 65.4 |
+| ko/ai_blog.md | 42.8 | 높음 | 32.4 |
+| ko/ai_column.md | 63.1 | 매우 높음 | 52.9 |
+| ko/ai_report.md | 49.4 | 높음 | 40.2 |
+| ko/ai_resume.html | 42.8 | 높음 | 33.5 |
+| en/human_essay.md | 3.8 | 낮음 | 2.6 |
+| en/ai_essay.md | 62.1 | 매우 높음 | 61.7 |
 
 - 사람 글과 AI 글 샘플을 같은 사람이 썼으므로 이 표는 **실제 탐지 정확도가 아닙니다.** 항목이 의도대로 반응하는지, 쉼표만 고친 글이 총점을 속이지 못하는지 확인하는 회귀 테스트입니다.
 - 기준값(사람 쪽·AI 쪽 끝점)은 위 논문과 im-not-ai의 실측 수치를 빌렸고, 없는 항목은 어림값입니다. 점수는 "어디를 다시 볼지" 고르는 데 쓰고, 점수를 낮추려고 내용을 바꾸지는 마세요.

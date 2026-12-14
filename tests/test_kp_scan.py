@@ -109,6 +109,32 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("변화 없음", self.scan()[1])
 
+    def test_comma_run_on_lines_in_report_by_genre(self):
+        (self.proj / "notes").mkdir()
+        (self.proj / "notes" / "plugins.md").write_text(
+            "# 사이드 프로젝트\n\n- 짧은 항목\n- 프로젝트마다 만들던 하네스 부품을 플러그인으로 분리해 재사용. clflmgr(첫 시도는 경고로 막고 "
+            "재시도는 통과시키는 소프트 게이트 훅), korean-polish(한글 AI 티 윤문, im-not-ai 기반), claudeer(세션이 멈추면 "
+            "폰으로 알리는 마스코트).\n", encoding="utf-8")
+        self.cfg["text"] = [{"name": "문서", "paths": ["notes/*.md"], "genre": "tech-doc"},
+                            {"name": "에세이로 보면", "paths": ["notes/*.md"], "genre": "essay"},
+                            {"name": "끔", "paths": ["notes/*.md"], "genre": "tech-doc", "run_on": "off"}]
+        self.cfg["ui"] = []
+        self.write_cfg()
+        code, out, _ = self.scan("--no-save")
+        self.assertEqual(code, 0)
+        self.assertIn("쉼표로 길게 이어 쓴 줄 1개 (4번 줄) → 하위 불릿으로 나누기", out)
+        self.assertIn("쉼표로 길게 이어 쓴 줄 1개 (4번 줄) → 문장 나누기", out)
+        r = json.loads(self.scan("--no-save", "--json")[1])
+        self.assertEqual(r["text"][0]["file_results"][0]["run_on"]["lines"], [4])
+        self.assertIsNone(r["text"][2]["file_results"][0]["run_on"])
+
+    def test_bad_run_on_value_is_config_error(self):
+        self.cfg["text"][0]["run_on"] = "loud"
+        self.write_cfg()
+        code, _, err = self.scan("--no-save", "--no-ui")
+        self.assertEqual(code, 2)
+        self.assertIn("run_on", err)
+
     def test_scan_does_not_modify_project(self):
         before = tree_digest(self.proj)
         self.scan()

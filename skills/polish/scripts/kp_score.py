@@ -121,8 +121,8 @@ def extract_html(raw: str, all_block: bool = False) -> Doc:
     return doc
 
 
-_MD_PREFIX = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)")
-_MD_LIST = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_MD_PREFIX = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)")
+_MD_LIST = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
 _MD_INLINE = re.compile(r"!\[[^\]]*\]\([^)]*\)|\[([^\]]*)\]\([^)]*\)|`+|\*\*|__|~~|<[^>]+>|https?://\S+")
 
 
@@ -794,6 +794,168 @@ def elegant_variation(units, it: Item, window=6):
 
 
 # ---------------------------------------------------------------------------
+# Comma run-on: 한 줄(불릿)에 쉼표로 항목을 줄줄이 이어 붙인 긴 줄
+# ---------------------------------------------------------------------------
+
+# 글 계열별 문턱. size는 한국어면 공백 뺀 글자 수, 영어면 단어 수.
+#   gloss: '이름(설명)' 꼴 항목이 gloss개 이상 쉼표로 이어지고 줄이 gloss_size 이상이면 잡는다.
+#   run:   내용 있는 항목(3어절 이상이거나 '이름(설명)')이 rich개 이상 쉼표로 이어지고 줄이 run_size 이상.
+#          'Go, Redis, MySQL' 같은 짧은 태그는 항목으로 세지 않으니 기술 스택·주소·날짜 나열은 걸리지 않는다.
+# 정돈된 글(개조식)은 강하게, 실용문·장르 미상은 중간, 산문은 문장 단위로 약하게, 창작·법률은 끈다.
+RUN_ON_PROFILES = {
+    "strict": {"unit": "line", "weight": 0.10, "rate_hi": 0.08, "count_hi": 5, "fix": "하위 불릿으로 나누기",
+               "gloss": 2, "gloss_size": (40, 18), "rich": 3, "run_size": (70, 30)},
+    "normal": {"unit": "line", "weight": 0.06, "rate_hi": 0.12, "count_hi": 8, "fix": "줄이나 하위 불릿으로 나누기",
+               "gloss": 3, "gloss_size": (50, 22), "rich": 3, "run_size": (90, 40)},
+    "prose": {"unit": "sentence", "weight": 0.03, "rate_hi": 0.25, "count_hi": None, "fix": "문장 나누기",
+              "gloss": 3, "gloss_size": (60, 26), "rich": 4, "run_size": (110, 50)},
+    "off": None,
+}
+FAMILY_RUN_ON = {"개조식": "strict", "실용문": "normal", "산문": "prose", "창작": "off", "법률": "off"}
+
+_OPEN, _CLOSE = "([{「『（【", ")]}」』）】"
+_LIST_COMMA = ",，、"
+# 이름 바로 뒤 괄호 안에 2어절 이상 설명: 'clflmgr(첫 시도는 … 훅)'. 'Kubernetes(EKS)'·'CLI(Go)' 같은 약어 병기는 아니다.
+_GLOSS = re.compile(r"[\w가-힣.+#/&'-]+\s?[(（]\s*([^()（）]+?)\s*[)）]")
+_TAG_LEAD = re.compile(r"(?:키워드|태그|스택|사용\s?기술|기술|도구|언어|keywords?|tags?|stack|tech(?:nologies)?|tools?|skills?|languages?)\s*$", re.I)
+_CODEY = re.compile(r"[{};]\s*$|=>|==|!=|:=|\b(?:def|func|function)\s+\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=|"
+                    r"\breturn\b[^.。]*;|^\s*[$#>]\s|\w\(\)|::|\w+\([^()]*\)\s*;")
+
+
+def _comma_segments(s: str) -> list[tuple[int, int]]:
+    """괄호·따옴표 밖, 숫자 사이(1,000)가 아닌 쉼표로 자른 (start, end) 목록."""
+    segs, depth, last, quote = [], 0, 0, None
+    for i, ch in enumerate(s):
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "\"“":
+            quote = "\"" if ch == "\"" else "”"
+        elif ch in _OPEN:
+            depth += 1
+        elif ch in _CLOSE:
+            depth = max(depth - 1, 0)
+        elif ch in _LIST_COMMA and depth == 0:
+            if ch == "," and 0 < i < len(s) - 1 and s[i - 1].isdigit() and s[i + 1].isdigit():
+                continue
+            segs.append((last, i))
+            last = i + 1
+    segs.append((last, len(s)))
+    return segs
+
+
+def _size(t: str, lang: str) -> float:
+    return len(re.sub(r"\s", "", t)) if lang == "ko" else len(re.findall(r"[A-Za-z0-9][\w'’-]*", t))
+
+
+def _wordy(t: str) -> bool:
+    letters = len(re.findall(r"[가-힣A-Za-z]", t))
+    return letters >= 2 and letters >= len(re.sub(r"\s", "", t)) * 0.4
+
+
+def _is_gloss(seg: str) -> bool:
+    for m in _GLOSS.finditer(seg):
+        inner = m.group(1)
+        if len(inner.split()) >= 2 and len(re.sub(r"\s", "", inner)) >= 6:
+            return True
+    return False
+
+
+def _is_rich(seg: str) -> bool:
+    """태그(Go, AWS EKS, 라이브옵스)가 아니라 내용이 있는 항목인가."""
+    toks = re.sub(r"[(（][^()（）]*[)）]", " ", seg).split()
+    return len(toks) >= 3 or _is_gloss(seg)
+
+
+def _run_on_sentence(t: str, lang: str, prof: dict) -> dict | None:
+    segs = [t[a:b] for a, b in _comma_segments(t)]
+    lead = re.search(r"[:：]\s", segs[0])
+    if lead and _TAG_LEAD.search(segs[0][:lead.start()]):
+        return None  # '키워드: …', 'Tech Stack: …'은 태그 목록이다
+    if lead:  # '구조: A, B, C'의 머리말은 항목이 아니다
+        segs[0] = segs[0][lead.end():]
+    wordy = [s for s in segs if s.strip() and _wordy(s)]
+    if len(wordy) < 3:
+        return None
+    size = _size(t, lang)
+    li = 0 if lang == "ko" else 1
+    glosses = sum(1 for s in wordy if _is_gloss(s))
+    rich = sum(1 for s in wordy if _is_rich(s))
+    if glosses >= prof["gloss"] and size >= prof["gloss_size"][li]:
+        reason = f"'이름(설명)' {glosses}개를 쉼표로 나열"
+    elif len(wordy) >= 4 and rich >= prof["rich"] and size >= prof["run_size"][li]:
+        reason = f"쉼표로 {len(wordy)}항목 이어 씀"
+    else:
+        return None
+    return {"reason": reason, "glosses": glosses, "items": len(wordy), "rich": rich, "size": size, "lead": bool(lead)}
+
+
+def run_on_check(t: str, lang: str, prof: dict) -> dict | None:
+    """한 줄(또는 문장)에 쉼표로 이어 붙인 긴 나열이 있는지. 잡히면 근거를 돌려준다.
+    쉼표 조각은 문장 안에서만 센다(앞 문장 '…을 재사용.'은 머리말로 본다)."""
+    if t.count("|") >= 2 or "\t" in t or _CODEY.search(t):
+        return None  # 표 행, 코드
+    sents, last = [], 0
+    for m in _SENT_END.finditer(t):
+        sents.append(t[last:m.end()].strip())
+        last = m.end()
+    sents.append(t[last:].strip())
+    sents = [x for x in sents if x]
+    found = []
+    for i, x in enumerate(sents):
+        r = _run_on_sentence(x, lang, prof)
+        if r:
+            r["lead"] = r["lead"] or i > 0
+            found.append(r)
+    if not found:
+        return None
+    r = max(found, key=lambda x: (x["glosses"], x["items"], x["size"]))
+    unit = "자" if lang == "ko" else "단어"
+    lead = r["lead"]
+    r["reason"] += f", {r['size']:g}{unit}" + (" (머리말 뒤 나열)" if lead else "")
+    return r
+
+
+def comma_run_on(doc: Doc, units, it: Item, lang: str, profile: str):
+    prof = RUN_ON_PROFILES.get(profile)
+    it.basis += f" · {profile}"
+    if not prof:
+        it.weight = 0.0
+        it.detail = "이 글 종류에서는 검사하지 않음"
+        return
+    it.weight = prof["weight"]
+    cands = []  # (start, text)
+    if prof["unit"] == "sentence":
+        cands = [(u.start, u.text) for u in units]
+    else:
+        pos = 0
+        for line in doc.plain.splitlines(keepends=True):
+            body = line.rstrip("\r\n")
+            t = body.strip()
+            if t and _is_unit(t, lang):
+                cands.append((pos + len(body) - len(body.lstrip()), t))
+            pos += len(line)
+    if len(cands) < 1:
+        it.detail = "검사할 줄 없음"
+        return
+    hits = []
+    for start, t in cands:
+        r = run_on_check(t, lang, prof)
+        if r:
+            hits.append((start, start + len(t), f"{r['reason']} → {prof['fix']}"))
+    n = len(cands)
+    it.value = len(hits) / n
+    what = "문장" if prof["unit"] == "sentence" else "줄"
+    it.detail = f"{len(hits)}/{n}{what} ({it.value:.0%}) · 처방: {prof['fix']}"
+    s = ramp(it.value, 0.0, prof["rate_hi"])
+    if prof["count_hi"]:
+        s = max(s, ramp(len(hits), 0, prof["count_hi"]))
+    it.score = s
+    it.hits = hits
+
+
+# ---------------------------------------------------------------------------
 # Optional morphology (kiwipiepy)
 # ---------------------------------------------------------------------------
 
@@ -907,6 +1069,7 @@ KO_ITEMS = [
     ("ending_repetition", "같은 종결어미 연속", "structural", 0.03, "E-2"),
     ("inflation", "과장된 의미 부여·상투 결론", "discourse", 0.13, "D-1·2·4·6·8·9·10·12, A-21·23, G-1, I-4, Slop 어조"),
     ("elegant_variation", "같은 대상 바꿔 부르기", "discourse", 0.10, "Wikipedia elegant variation, Slop 밀도"),
+    ("comma_run_on", "쉼표로 길게 이어 쓴 줄", "structural", 0.06, "korean-polish 자체 규칙(오너 지적 2026-12)"),
 ]
 KIWI_ITEMS = [
     ("spacing", "규범적 띄어쓰기(의존명사)", "morphology", 0.03, "KatFish 띄어쓰기"),
@@ -921,6 +1084,7 @@ EN_ITEMS = [
     ("repeated_trigram", "repeated trigrams", "structural", 0.10, "slop-score, Antislop"),
     ("burstiness", "sentence-length variance", "structural", 0.07, "Slop templatedness"),
     ("inflation", "puffery / significance inflation", "discourse", 0.20, "Wikipedia undue emphasis, Slop tone"),
+    ("comma_run_on", "comma run-on line (쉼표로 길게 이어 쓴 줄)", "structural", 0.06, "korean-polish rule (owner report 2026-12)"),
 ]
 
 # 개조식(이력서·보고·슬라이드)은 짧은 항목과 같은 종결(~함)이 정상이다.
@@ -951,7 +1115,17 @@ def grade(total: float | None) -> str:
     return "매우 높음"
 
 
-def score_doc(doc: Doc, genre: str | None = None, lang: str = "auto", use_kiwi: bool = False) -> dict:
+def run_on_profile(family: str | None, override: str | None = None) -> str:
+    """쉼표 나열 검사 강도: 직접 준 값(strict·normal·prose·off) > 글 계열 > normal."""
+    if override and override != "auto":
+        if override not in RUN_ON_PROFILES:
+            raise InputError(f"run_on 값은 auto, {', '.join(RUN_ON_PROFILES)} 중 하나여야 합니다: {override}")
+        return override
+    return FAMILY_RUN_ON.get(family or "", "normal")
+
+
+def score_doc(doc: Doc, genre: str | None = None, lang: str = "auto", use_kiwi: bool = False,
+              run_on: str | None = None) -> dict:
     lang = detect_lang(doc.plain) if lang == "auto" else lang
     units = split_units(doc.plain, lang) if lang in ("ko", "en") else []
     family = _genre_family(genre)
@@ -988,6 +1162,8 @@ def score_doc(doc: Doc, genre: str | None = None, lang: str = "auto", use_kiwi: 
         repeated_trigram(units, items["repeated_trigram"], "en")
         burstiness(units, items["burstiness"], "en")
         _pattern_item(units, items["inflation"], EN_INFLATION, 0.02, 0.20)
+    if lang in ("ko", "en"):
+        comma_run_on(doc, units, items["comma_run_on"], lang, run_on_profile(family, run_on))
     for k in FAMILY_ZERO.get(family or "", set()):
         if k in items:
             items[k].weight = 0.0
@@ -1024,9 +1200,12 @@ def _assemble(doc, items, lang, genre, n_units, use_kiwi) -> dict:
             "categories": cats, "units": n_units, "chars": len(doc.plain.strip()), "items": out_items}
 
 
-def _snippet(plain: str, s: int, e: int, pad: int = 14) -> str:
+def _snippet(plain: str, s: int, e: int, pad: int = 14, max_span: int = 90) -> str:
     a, b = max(0, s - pad), min(len(plain), e + pad)
-    t = plain[a:s] + "[" + plain[s:e] + "]" + plain[e:b]
+    mid = plain[s:e]
+    if len(mid) > max_span:  # 줄 전체를 짚는 항목(쉼표 나열)은 앞뒤만 보여 준다
+        mid = mid[:max_span - 25] + " … " + mid[-20:]
+    t = plain[a:s] + "[" + mid + "]" + plain[e:b]
     return ("…" if a > 0 else "") + re.sub(r"\s+", " ", t).strip() + ("…" if b < len(plain) else "")
 
 
@@ -1272,6 +1451,8 @@ def fmt_score(r: dict, max_hits: int = 3) -> str:
         for h in it["hits"][:max_hits]:
             where = f"{h['line']}:{h['col']}" + (f" #{h['data_id']}" if h.get("data_id") else "")
             out.append(f"         {where}  {h['text']}")
+            if it["key"] == "comma_run_on" and h.get("rule"):
+                out.append(f"           {h['rule']}")
         if len(it["hits"]) > max_hits:
             out.append(f"         … 외 {len(it['hits']) - max_hits}곳")
     return "\n".join(out)
@@ -1323,7 +1504,7 @@ def _score_paths(paths, a) -> list[dict]:
     res = []
     for p in paths:
         doc = load_doc(p, kind=getattr(a, "kind", None), json_keys=_keys(getattr(a, "json_keys", None)))
-        res.append(score_doc(doc, a.genre, a.lang, a.kiwi))
+        res.append(score_doc(doc, a.genre, a.lang, a.kiwi, a.run_on))
     return res
 
 
@@ -1342,6 +1523,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--kind", choices=["html", "md", "text", "json", "xml"], help="파일 형식 강제")
         p.add_argument("--json-keys", help="JSON에서 이 키 아래 문자열만 (쉼표로 여러 개)")
         p.add_argument("--kiwi", action="store_true", help="kiwipiepy 형태소 항목 추가")
+        p.add_argument("--run-on", choices=["auto"] + list(RUN_ON_PROFILES), default="auto",
+                       help="쉼표 나열 줄 검사 강도 (기본: 글 종류 계열로 정함 — 개조식 strict, 실용문 normal, 산문 prose, 창작·법률 off)")
         p.add_argument("--json", action="store_true", help="JSON 출력")
         p.add_argument("--max-hits", type=int, default=3)
 
