@@ -1,0 +1,21 @@
+{
+  "name": "mascot-app",
+  "text": [
+    {
+      "name": "캐릭터 대사",
+      "paths": ["server/characters/*/character.json"],
+      "mode": "lines",
+      "json_keys": ["lines"],
+      "label_key": "name",
+      "fail_above": 40
+    },
+    {
+      "name": "앱 문구",
+      "paths": ["android/app/src/main/res/values*/strings.xml"],
+      "fail_above": 35
+    }
+  ],
+  "ui": [
+    {"name": "웹 대시보드", "paths": ["web/src"], "fail_above": 10}
+  ]
+}

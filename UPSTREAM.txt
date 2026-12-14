@@ -7,4 +7,4 @@ Copied unchanged:
 
 Do not edit these paths. To update: replace them with the same paths from a newer
 upstream checkout, then update this file and the version in .claude-plugin/*.json.
-Everything else (skills/polish/, tests/, README.md) belongs to korean-polish.
+Everything else (skills/polish/, skills/slop-check/, examples/, tests/, README.md) belongs to korean-polish.

@@ -1,0 +1,178 @@
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = ROOT / "tests" / "samples"
+sys.path.insert(0, str(ROOT / "skills" / "polish" / "scripts"))
+import kp_scan as kc  # noqa: E402
+
+FAKE_IMPECCABLE = r'''
+import json, sys, pathlib
+n = int(pathlib.Path(sys.argv[1]).read_text()) if len(sys.argv) > 2 else 2
+paths = sys.argv[2:] if len(sys.argv) > 2 else sys.argv[1:]
+rules = ["side-tab", "gradient-text", "overused-font"]
+print(json.dumps([{"antipattern": rules[i % 3], "name": rules[i % 3], "category": "slop", "severity": "warning",
+                   "file": str(pathlib.Path(paths[0]).resolve() / "index.html"), "line": i + 1, "snippet": "x"}
+                  for i in range(n)]))
+sys.exit(2 if n else 0)
+'''
+
+
+def tree_digest(d: Path) -> str:
+    h = hashlib.sha1()
+    for p in sorted(d.rglob("*")):
+        h.update(str(p.relative_to(d)).encode())
+        if p.is_file():
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+class ScanTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.proj = self.tmp / "proj"
+        (self.proj / "resume").mkdir(parents=True)
+        (self.proj / "web").mkdir()
+        shutil.copy(SAMPLES / "ko" / "ai_resume.html", self.proj / "resume" / "resume.html")
+        shutil.copytree(SAMPLES / "lines", self.proj / "characters", ignore=shutil.ignore_patterns("README*"))
+        (self.proj / "web" / "index.html").write_text("<h1>hi</h1>", encoding="utf-8")
+        (self.proj / "node_modules" / "x").mkdir(parents=True)
+        (self.proj / "node_modules" / "x" / "a.html").write_text("<p>무시돼야 하는 파일입니다. 이건 아닙니다.</p>", encoding="utf-8")
+        fake = self.tmp / "fake_impeccable.py"
+        fake.write_text(FAKE_IMPECCABLE, encoding="utf-8")
+        self.count = self.tmp / "n.txt"
+        self.count.write_text("2", encoding="utf-8")
+        self.cfg = {
+            "name": "demo",
+            "text": [
+                {"name": "이력서", "paths": ["resume/*.html", "**/*.html"], "genre": "resume", "fail_above": 35},
+                {"name": "대사", "paths": ["characters/*/character.json"], "mode": "lines", "json_keys": ["lines"],
+                 "label_key": "name"},
+            ],
+            "ui": [{"name": "웹", "paths": ["web"], "command": [sys.executable, str(fake), str(self.count)]}],
+        }
+        self.write_cfg()
+        self.hist = self.tmp / "hist.json"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_cfg(self):
+        (self.proj / ".korean-polish.json").write_text(json.dumps(self.cfg, ensure_ascii=False), encoding="utf-8")
+
+    def scan(self, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = kc.main(["scan", str(self.proj), "--history", str(self.hist), "--trust-config-command", *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_first_and_second_run_delta(self):
+        code, out, _ = self.scan("--json")
+        self.assertEqual(code, 0)
+        r = json.loads(out)
+        self.assertIsNone(r["previous"])
+        resume = r["text"][0]
+        self.assertEqual(resume["files"], 2)  # resume.html + web/index.html, node_modules skipped
+        self.assertTrue(resume["over"])
+        self.assertEqual(r["text"][1]["mode"], "lines")
+        self.assertEqual({g["group"] for g in r["text"][1]["groups"]}, {"까망", "몽실", "토리"})
+        self.assertEqual(r["ui"][0]["total"], 2)
+        self.assertEqual(r["ui"][0]["by_file"][0]["path"], "web/index.html")
+        # second run: resume fixed, UI got worse
+        shutil.copy(SAMPLES / "ko" / "human_resume.html", self.proj / "resume" / "resume.html")
+        self.count.write_text("5", encoding="utf-8")
+        code, out, _ = self.scan("--json")
+        r2 = json.loads(out)
+        self.assertIsNotNone(r2["previous"])
+        self.assertLess(r2["text"][0]["delta"], -20)
+        self.assertEqual(r2["ui"][0]["delta"], 3)
+        self.assertEqual(r2["text"][1]["delta"], 0)
+        hist = json.loads(self.hist.read_text(encoding="utf-8"))
+        self.assertEqual(len(hist["runs"]), 2)
+
+    def test_human_report_and_check(self):
+        code, out, _ = self.scan()
+        self.assertEqual(code, 0)
+        self.assertIn("슬롭 검사: demo", out)
+        self.assertIn("기준 초과", out)
+        self.assertIn("까망", out)
+        self.assertIn("side-tab", out)
+        code, _, _ = self.scan("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("변화 없음", self.scan()[1])
+
+    def test_scan_does_not_modify_project(self):
+        before = tree_digest(self.proj)
+        self.scan()
+        self.assertEqual(tree_digest(self.proj), before)
+
+    def test_no_save_and_no_ui(self):
+        code, out, _ = self.scan("--no-save", "--no-ui", "--json")
+        r = json.loads(out)
+        self.assertEqual(r["ui"][0]["status"], "skipped")
+        self.assertFalse(self.hist.exists())
+
+    def test_missing_ui_tool_is_skipped(self):
+        self.cfg["ui"][0]["command"] = ["definitely-not-a-real-command-xyz", "detect"]
+        self.write_cfg()
+        code, out, _ = self.scan("--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["ui"][0]["status"], "skipped")
+
+    def test_untrusted_custom_command_is_not_run(self):
+        marker = self.tmp / "ran.txt"
+        self.cfg["ui"][0]["command"] = [sys.executable, "-c", f"open({str(marker)!r}, 'w').write('x')"]
+        self.write_cfg()
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            code = kc.main(["scan", str(self.proj), "--history", str(self.hist), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["ui"][0]["status"], "skipped")
+        self.assertFalse(marker.exists())
+        self.assertTrue(kc._is_impeccable(["npx", "-y", "impeccable@4", "detect", "--json"]))
+        self.assertFalse(kc._is_impeccable(["sh", "-c", "npx impeccable"]))
+
+    def test_missing_and_bad_config(self):
+        (self.proj / ".korean-polish.json").unlink()
+        code, _, err = self.scan()
+        self.assertEqual(code, 2)
+        self.assertIn("init", err)
+        (self.proj / ".korean-polish.json").write_text('{"text": [{"name": "x"}]}', encoding="utf-8")
+        code, _, err = self.scan()
+        self.assertEqual(code, 2)
+        self.assertIn("paths", err)
+
+    def test_init_prints_without_writing(self):
+        (self.proj / ".korean-polish.json").unlink()
+        before = tree_digest(self.proj)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(kc.main(["init", str(self.proj)]), 0)
+        cfg = json.loads(out.getvalue())
+        names = [t["name"] for t in cfg["text"]]
+        self.assertIn("HTML 문서", names)
+        self.assertIn("JSON 문구·대사", names)
+        self.assertNotIn("node_modules/x/a.html", json.dumps(cfg))
+        self.assertTrue(cfg["ui"])
+        self.assertEqual(tree_digest(self.proj), before)
+
+    def test_history_path_is_outside_project(self):
+        p = kc.history_path(self.proj, "demo")
+        self.assertNotIn(str(self.proj.resolve()), str(p.parent))
+        self.assertTrue(p.name.startswith("demo-"))
+
+    def test_example_configs_parse(self):
+        for p in sorted((ROOT / "examples").glob("*.json")):
+            cfg = json.loads(p.read_text(encoding="utf-8"))
+            self.assertTrue(cfg.get("text") or cfg.get("ui"), p.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

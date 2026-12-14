@@ -1,0 +1,17 @@
+{
+  "name": "resume",
+  "text": [
+    {
+      "name": "이력서·경력기술서",
+      "paths": ["resume/ko/src/*.html"],
+      "genre": "resume",
+      "fail_above": 35
+    },
+    {
+      "name": "영문 이력서",
+      "paths": ["resume/en/src/*.html"],
+      "lang": "en",
+      "fail_above": 35
+    }
+  ]
+}

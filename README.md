@@ -73,6 +73,138 @@ Claude Code 안에서 아래 두 줄을 차례로 입력합니다.
 
 윤문 엔진의 다른 명령(`/humanize`, `/humanize-scan`, `/humanize-redo`)도 함께 설치되지만, 이 명령들은 `python3`라는 이름의 Python을 찾습니다. 윈도우에서는 대개 그 이름이 없어서 품질 검사가 빠진 채로 돕니다. 윈도우에서는 `/polish`를 쓰세요.
 
+## AI 티 점수와 프로젝트 검사 (`/slop-check`)
+
+글을 고치지 않고 **AI 티가 얼마나 나는지 숫자로만** 재는 도구가 함께 들어 있습니다. Python만 있으면 되고(표준 라이브러리만 씀) Gemini 키도 필요 없습니다.
+
+- `/polish`는 다 다듬은 뒤 **다듬기 전 → 후 점수**를 항목별로 함께 보여 줍니다.
+- `/slop-check`는 지금 프로젝트를 설정 파일대로 검사해 리포트를 냅니다. 지난 실행보다 늘었는지 줄었는지도 보여 줍니다.
+
+### 명령줄에서 쓰기
+
+`{KP}`는 이 저장소(또는 플러그인 설치 폴더) 경로입니다.
+
+```bash
+# 글 하나·여러 개·폴더·glob. 0~100, 높을수록 AI 같음. --json 이면 JSON(걸린 줄·칸·data-id 포함)
+python3 {KP}/skills/polish/scripts/kp_score.py score 원고.md
+python3 {KP}/skills/polish/scripts/kp_score.py score "resume/ko/src/*.html" --genre resume --fail-above 35   # 넘으면 exit 1
+
+# 다듬기 전후 비교 (항목별 변화 + 새로 생긴 AI 티)
+python3 {KP}/skills/polish/scripts/kp_score.py compare --before 초안.md --after 최종.md
+
+# 대사 묶음(캐릭터별 짧은 대사): 캐릭터 안 겹침, 캐릭터 간 유사 문장, 시작어·맺음말 집중도, 문장부호 비율
+python3 {KP}/skills/polish/scripts/kp_score.py lines "characters/*/character.json" --json-keys lines --label-key name
+
+# 프로젝트 검사: 프로젝트 루트의 .korean-polish.json 을 읽는다. 고치지 않는다.
+python3 {KP}/skills/polish/scripts/kp_scan.py scan ~/my-project            # 사람용 요약
+python3 {KP}/skills/polish/scripts/kp_scan.py scan ~/my-project --json     # JSON 리포트
+python3 {KP}/skills/polish/scripts/kp_scan.py scan ~/my-project --check    # 기준(fail_above) 넘으면 exit 1 (CI·cron용)
+python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설정 초안을 화면에만 출력
+```
+
+언어(한국어/영어)는 글마다 자동으로 판별합니다. 실행 기록은 검사한 프로젝트가 아니라 사용자 설정 폴더(`~/.config/korean-polish/scans/`, 윈도우 `%APPDATA%\korean-polish\scans\`)에 남습니다. UI 검사는 [impeccable](https://github.com/pbakaus/impeccable)의 결정적 검사기(`npx -y impeccable detect --json`)를 돌리므로 Node.js 18.19+가 있어야 하고, 없으면 그 항목만 건너뜁니다.
+
+### 설정 예시 (`.korean-polish.json`)
+
+이력서 저장소 ([examples/resume.korean-polish.json](examples/resume.korean-polish.json)):
+
+```json
+{
+  "name": "resume",
+  "text": [
+    {"name": "이력서·경력기술서", "paths": ["resume/ko/src/*.html"], "genre": "resume", "fail_above": 35},
+    {"name": "영문 이력서", "paths": ["resume/en/src/*.html"], "lang": "en", "fail_above": 35}
+  ]
+}
+```
+
+게임·앱 캐릭터 대사 ([examples/game-dialogue.korean-polish.json](examples/game-dialogue.korean-polish.json)) — `character.json`마다 `lines` 아래 대사가 있고, 파일 하나가 캐릭터 하나:
+
+```json
+{
+  "name": "mascot-app",
+  "text": [
+    {"name": "캐릭터 대사", "paths": ["server/characters/*/character.json"], "mode": "lines",
+     "json_keys": ["lines"], "label_key": "name", "fail_above": 40},
+    {"name": "앱 문구", "paths": ["android/app/src/main/res/values*/strings.xml"], "fail_above": 35}
+  ],
+  "ui": [{"name": "웹 대시보드", "paths": ["web/src"], "fail_above": 10}]
+}
+```
+
+웹 앱 ([examples/web-app.korean-polish.json](examples/web-app.korean-polish.json)):
+
+```json
+{
+  "name": "web-app",
+  "exclude": ["**/*.test.*", "**/fixtures/**"],
+  "text": [
+    {"name": "번역 문구", "paths": ["src/locales/ko/*.json", "src/locales/en/*.json"], "fail_above": 35},
+    {"name": "문서·블로그", "paths": ["content/**/*.md"], "genre": "blog", "fail_above": 30}
+  ],
+  "ui": [{"name": "앱 화면", "paths": ["src/components", "src/pages"], "fail_above": 15}]
+}
+```
+
+| 키 | 뜻 |
+|---|---|
+| `text[].paths` | 파일·폴더·glob(`**` 가능). `.html .md .txt .json .xml` |
+| `text[].mode` | `text`(기본, 글 점수) 또는 `lines`(대사 묶음) |
+| `text[].genre` | 글 종류 id(`resume`, `column` …). 개조식이면 문장 길이·종결 반복 항목을 뺌. 생략하면 목록 위주 문서를 개조식으로 봄 |
+| `text[].json_keys` | JSON에서 이 키 아래 문자열만 검사. 생략하면 한글이 든 문자열(영어는 세 단어 이상) 전부 |
+| `text[].group`, `label_key` | 대사 묶음의 캐릭터 나누기: `file`(기본, 파일=캐릭터, 이름은 `label_key` 값) · `top`(최상위 키) · `key:speaker`(이 키 값) |
+| `text[].lang`, `kind`, `kiwi` | 언어·파일 형식 강제, 형태소 항목 사용 |
+| `ui[].paths`, `command` | impeccable에 넘길 경로, 바꿀 명령(기본 `npx -y impeccable detect --json`). `npx … impeccable …`이 아닌 명령은 남의 저장소 설정이 임의 명령을 돌리지 못하도록 `--trust-config-command`를 줄 때만 실행 |
+| `fail_above` | 이 점수(UI는 건수)를 넘으면 리포트에 표시, `--check`면 exit 1 |
+| `exclude` | 뺄 glob. `node_modules`, `dist`, `.git` 등은 늘 뺌 |
+
+### 점수 항목과 근거
+
+총점은 항목 점수(각 0~100)의 가중 평균입니다. [KatFishNet](https://aclanthology.org/2025.acl-long.1030)(ACL 2025, [arXiv 2503.00032](https://arxiv.org/abs/2503.00032))이 한국어 LLM 글을 가장 잘 가른 신호는 쉼표였지만, [Beyond Surface Cues](https://arxiv.org/abs/2610.22940)는 쉼표·길이를 사람 글에 맞추면 KatFishNet의 AUROC가 80.6에서 67.7로 떨어진다고 보고했습니다. 그래서 문장부호 같은 표면 신호는 **총점의 15%**로 묶고, 어휘·구조·담화 층위를 섞었습니다. 쉼표를 몽땅 지운 AI 글도 총점이 10점 안팎만 내려갑니다(아래 표).
+
+| 층위 | 항목 | 가중치 | 근거 |
+|---|---|---|---|
+| 표면 15% | 연결어미·접속부사 뒤 쉼표 비율 | 7 | KatFishNet 쉼표(사람 4.1% / AI 19.8%), im-not-ai C-11 |
+| | 쉼표 든 문장 비율 | 4 | KatFishNet 쉼표 포함률(사람 26% / AI 61%), C-12 |
+| | 대시(—) 남용 | 4 | im-not-ai J-3, [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing) |
+| 어휘 27% | 번역투 패턴(~에 대해, ~를 통해, 이중 피동 …) | 10 | im-not-ai A-1~A-19, 장르 공통 AI 티(`genres/_common-tells.md`) |
+| | AI 어휘 사전 115개 | 9 | im-not-ai `lexicon.json`(사람 글 오탐률을 잰 목록) |
+| | 정도부사·만능 정책동사·"~적 N" | 8 | im-not-ai F-1, F-5, F-7(사람 9.3 / AI 31.3, 1만 자당) |
+| 구조 35% | 부정 대구 "A가 아니라 B" | 10 | im-not-ai C-8(가장 강한 실측 신호), [slop-score](https://github.com/sam-paech/slop-score) not-X-but-Y |
+| | 기계적 병렬(첫째·둘째, 같은 시작어·끝말 3연속, "A, B, 그리고 C") | 7 | im-not-ai C-1·D-3, [Measuring AI "Slop"](https://arxiv.org/abs/2509.19163) 템플릿성 |
+| | 반복 3-gram 비율 | 6 | slop-score, [Antislop](https://arxiv.org/abs/2510.15061) |
+| | 문두 접속사 비율 | 5 | im-not-ai H-1(모델에 따라 갈려 비중 낮춤) |
+| | 문장 길이 분산·장문 부재 | 4 | im-not-ai E-1(100자+ 문장 사람 91 / AI 8, 1000문장당) |
+| | 같은 종결어미 4연속 | 3 | im-not-ai E-2 |
+| 담화 23% | 과장된 의미 부여·상투 결론(혁신적, 시사하는 바가 크다, ~할 때입니다 …) | 13 | im-not-ai D-1·2·4·6·8·9, A-21·23, Slop 어조 |
+| | 같은 대상 바꿔 부르기(이 기업 → 해당 회사) | 10 | Wikipedia elegant variation, Slop 정보 밀도 |
+| 형태(`--kiwi`) | 의존명사 띄어쓰기, 품사 3-gram 다양도 | 3, 4 | KatFishNet 띄어쓰기·품사 조합. `pip install kiwipiepy` 필요, 기본은 꺼짐 |
+
+영어 글은 em dash, AI 어휘(delve, tapestry, testament, pivotal …), not X but Y, Additionally/Moreover로 여는 문장, rule of three, 반복 3-gram, 문장 길이 분산, 과장(stands as a testament, plays a pivotal role …)을 봅니다.
+
+대사 묶음(`lines`)은 캐릭터마다 캐릭터 안 겹침(비슷한 대사이거나 3줄 넘게 반복된 구절), 캐릭터 간 유사 문장(말투만 바꾼 같은 문장), 가장 많은 시작어·맺음말의 비중, 느낌표 비율을 재고, 여러 캐릭터가 함께 쓰는 표현을 따로 보여 줍니다.
+
+### 샘플 점수와 한계
+
+`tests/samples/`의 샘플(이 저장소를 위해 직접 쓴 글)로 잰 값입니다. "쉼표 제거"는 숫자 안 쉼표를 뺀 모든 쉼표를 지운 뒤 다시 잰 점수입니다.
+
+| 샘플 | 총점 | 등급 | 쉼표 제거 후 |
+|---|---|---|---|
+| ko/human_blog.md | 3.0 | 낮음 | 3.0 |
+| ko/human_column.md | 6.3 | 낮음 | 3.6 |
+| ko/human_report.md | 2.3 | 낮음 | 2.3 |
+| ko/human_resume.html | 0.0 | 낮음 | 0.0 |
+| ko/ai_blog.md | 45.4 | 높음 | 34.3 |
+| ko/ai_column.md | 66.9 | 매우 높음 | 56.1 |
+| ko/ai_report.md | 52.4 | 매우 높음 | 42.7 |
+| ko/ai_resume.html | 47.7 | 높음 | 37.4 |
+| en/human_essay.md | 4.0 | 낮음 | 2.8 |
+| en/ai_essay.md | 65.8 | 매우 높음 | 65.4 |
+
+- 사람 글과 AI 글 샘플을 같은 사람이 썼으므로 이 표는 **실제 탐지 정확도가 아닙니다.** 항목이 의도대로 반응하는지, 쉼표만 고친 글이 총점을 속이지 못하는지 확인하는 회귀 테스트입니다.
+- 기준값(사람 쪽·AI 쪽 끝점)은 위 논문과 im-not-ai의 실측 수치를 빌렸고, 없는 항목은 어림값입니다. 점수는 "어디를 다시 볼지" 고르는 데 쓰고, 점수를 낮추려고 내용을 바꾸지는 마세요.
+- 문장 길이 분산과 띄어쓰기는 짧은 글이나 맞춤법을 잘 지킨 사람 글에서 약한 신호라 비중을 낮게 두었습니다.
+
 ## 키는 어디에 저장되나요?
 
 | PC | 위치 |
@@ -101,5 +233,6 @@ Claude Code 안에서 아래 두 줄을 차례로 입력합니다.
 
 ## 출처와 라이선스
 
+- 점수 검사기(`kp_score.py`, `kp_scan.py`)는 im-not-ai의 분류표 번호와 어휘 사전(`lexicon.json`)을 그대로 읽어 씁니다. UI 검사는 [impeccable](https://github.com/pbakaus/impeccable)을 따로 내려받아 실행합니다(포함하지 않음).
 - 윤문 엔진(`skills/humanize*`, `agents/`, `scripts/`)은 [epoko77-ai/im-not-ai](https://github.com/epoko77-ai/im-not-ai) v2.4.8을 수정 없이 포함했습니다. 자세한 내용은 `UPSTREAM.txt`를 보세요.
 - MIT 라이선스 (`LICENSE`).

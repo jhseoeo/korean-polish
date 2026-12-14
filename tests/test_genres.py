@@ -69,6 +69,13 @@ class PromptTests(unittest.TestCase):
         skill = (ROOT / "skills" / "polish" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("strip_injected_commas.py", skill)
 
+    def test_skill_reports_before_after_score(self):
+        skill = (ROOT / "skills" / "polish" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("kp_score.py\" compare", skill)
+        slop = (ROOT / "skills" / "slop-check" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("kp_scan.py", slop)
+        self.assertIn("고치지 않", slop)
+
     def test_full_humanize_genre_has_no_common_tells(self):
         t = self.sys_text(gp.build_request("x", "m", gp.load_genre("column")))
         self.assertNotIn("어느 글에나 걸러야 할 AI 티", t)

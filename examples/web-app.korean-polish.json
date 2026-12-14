@@ -1,0 +1,25 @@
+{
+  "name": "web-app",
+  "exclude": ["**/*.test.*", "**/fixtures/**"],
+  "text": [
+    {
+      "name": "번역 문구",
+      "paths": ["src/locales/ko/*.json", "src/locales/en/*.json"],
+      "fail_above": 35
+    },
+    {
+      "name": "문서·블로그",
+      "paths": ["content/**/*.md"],
+      "genre": "blog",
+      "fail_above": 30
+    }
+  ],
+  "ui": [
+    {
+      "name": "앱 화면",
+      "paths": ["src/components", "src/pages"],
+      "command": ["npx", "-y", "impeccable", "detect", "--json"],
+      "fail_above": 15
+    }
+  ]
+}
