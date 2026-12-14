@@ -149,7 +149,8 @@ class ScanTests(unittest.TestCase):
             self.assertFalse(kc._is_impeccable(bad), bad)
 
     def test_dash_and_outside_paths_rejected(self):
-        for bad in (["--config=/etc/passwd"], ["../"], ["/etc"]):
+        (self.proj / "web&calc").mkdir()
+        for bad in (["--config=/etc/passwd"], ["../"], ["/etc"], ["web&calc"], ["missing-dir"], ["web\n&calc"]):
             self.cfg["ui"][0]["paths"] = bad
             self.write_cfg()
             code, out, _ = self.scan("--json")

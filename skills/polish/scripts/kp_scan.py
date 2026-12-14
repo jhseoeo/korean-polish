@@ -33,6 +33,8 @@ import kp_score as ks  # noqa: E402
 CONFIG_NAME = ".korean-polish.json"
 DEFAULT_UI_COMMAND = ["npx", "-y", "impeccable@4", "detect", "--json"]
 NPM_REGISTRY = "https://registry.npmjs.org/"
+# 윈도우에서 npx는 npx.cmd라 cmd.exe가 인자를 다시 해석한다. 이런 글자가 든 경로는 넘기지 않는다.
+_CMD_META = re.compile(r'[&|<>^%!"`\r\n\x00-\x1f]')
 DEFAULT_EXCLUDE = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.git/**", "**/_workspace/**"]
 HISTORY_KEEP = 30
 VERSION = 1
@@ -147,12 +149,13 @@ def scan_ui(project: Path, entry: dict, trust_command: bool = False) -> dict:
     paths, bad = [], []
     for p in (str(x) for x in entry["paths"]):
         full = (root / p).resolve()
-        if p.startswith("-") or not (full == root or root in full.parents):
+        if (p.startswith("-") or not (full == root or root in full.parents) or not full.exists()
+                or _CMD_META.search(str(full))):
             bad.append(p)
         else:
             paths.append(str(full))
     if bad:
-        out.update(status="skipped", message=f"'-'로 시작하거나 프로젝트 밖을 가리키는 경로는 쓸 수 없습니다: {', '.join(bad)}")
+        out.update(status="skipped", message=f"없는 경로, '-'로 시작하거나 프로젝트 밖을 가리키는 경로, 특수문자(&|<>^%!\")가 든 경로는 쓸 수 없습니다: {', '.join(bad)}")
         return out
     exe = shutil.which(cmd[0])
     if not exe:
