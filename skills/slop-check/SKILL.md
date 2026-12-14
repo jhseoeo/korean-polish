@@ -34,7 +34,7 @@ PYTHONUTF8=1 {PY} {S} scan "{경로}" [--no-ui]
 
 - exit 0 → 출력 리포트를 그대로 보여 준다.
 - exit 2이고 "설정 파일이 없습니다" → 3으로.
-- UI 항목이 "건너뜀"이면(Node.js 없음 등) 이유를 한 줄로 전한다. impeccable은 `npx -y impeccable detect --json`으로 돌며 처음 한 번 엔진을 내려받는다.
+- UI 항목이 "건너뜀"이면(Node.js 없음 등) 이유를 한 줄로 전한다. impeccable은 `npx -y impeccable@4 detect --json`으로 돌며 처음 한 번 엔진을 내려받는다.
 
 ## 3. 설정 파일이 없을 때
 

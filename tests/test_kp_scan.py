@@ -15,8 +15,9 @@ import kp_scan as kc  # noqa: E402
 
 FAKE_IMPECCABLE = r'''
 import json, sys, pathlib
-n = int(pathlib.Path(sys.argv[1]).read_text()) if len(sys.argv) > 2 else 2
-paths = sys.argv[2:] if len(sys.argv) > 2 else sys.argv[1:]
+args = [a for a in sys.argv[1:] if a != "--"]
+n = int(pathlib.Path(args[0]).read_text()) if len(args) > 1 else 2
+paths = args[1:] if len(args) > 1 else args
 rules = ["side-tab", "gradient-text", "overused-font"]
 print(json.dumps([{"antipattern": rules[i % 3], "name": rules[i % 3], "category": "slop", "severity": "warning",
                    "file": str(pathlib.Path(paths[0]).resolve() / "index.html"), "line": i + 1, "snippet": "x"}
@@ -137,7 +138,41 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["ui"][0]["status"], "skipped")
         self.assertFalse(marker.exists())
         self.assertTrue(kc._is_impeccable(["npx", "-y", "impeccable@4", "detect", "--json"]))
-        self.assertFalse(kc._is_impeccable(["sh", "-c", "npx impeccable"]))
+        self.assertTrue(kc._is_impeccable(["npx", "-y", "impeccable@4.13.14", "detect", "--json"]))
+        self.assertTrue(kc._is_impeccable(kc.DEFAULT_UI_COMMAND))
+        for bad in (["sh", "-c", "npx impeccable"],
+                    ["./npx", "-y", "impeccable", "detect", "--json"],
+                    ["npx", "-y", "-p", "evil", "impeccable", "detect", "--json"],
+                    ["npx", "-y", "--package=evil", "impeccable"],
+                    ["npx", "-y", "impeccable@file:./x", "detect", "--json"],
+                    ["npx", "-y", "impeccable", "detect", "--json", "--evil"]):
+            self.assertFalse(kc._is_impeccable(bad), bad)
+
+    def test_dash_and_outside_paths_rejected(self):
+        for bad in (["--config=/etc/passwd"], ["../"], ["/etc"]):
+            self.cfg["ui"][0]["paths"] = bad
+            self.write_cfg()
+            code, out, _ = self.scan("--json")
+            self.assertEqual(json.loads(out)["ui"][0]["status"], "skipped", bad)
+
+    def test_default_command_runs_outside_project(self):
+        self.cfg["ui"][0].pop("command")
+        self.write_cfg()
+        seen = {}
+
+        def fake_run(args, cwd=None, env=None, **kw):
+            seen.update(args=args, cwd=cwd, env=env)
+            return mock.Mock(returncode=0, stdout="[]", stderr="")
+
+        out = io.StringIO()
+        with mock.patch.object(kc.shutil, "which", return_value="/usr/bin/npx"), \
+             mock.patch.object(kc.subprocess, "run", side_effect=fake_run), \
+             mock.patch.object(kc, "state_dir", return_value=self.tmp / "state"), mock.patch("sys.stdout", out):
+            kc.main(["scan", str(self.proj), "--history", str(self.hist), "--json"])
+        self.assertEqual(json.loads(out.getvalue())["ui"][0]["total"], 0)
+        self.assertNotEqual(Path(seen["cwd"]).resolve(), self.proj.resolve())
+        self.assertEqual(seen["env"]["npm_config_registry"], kc.NPM_REGISTRY)
+        self.assertEqual(seen["args"][-2:], ["--", str((self.proj / "web").resolve())])
 
     def test_missing_and_bad_config(self):
         (self.proj / ".korean-polish.json").unlink()

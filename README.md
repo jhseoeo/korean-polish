@@ -102,7 +102,7 @@ python3 {KP}/skills/polish/scripts/kp_scan.py scan ~/my-project --check    # 기
 python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설정 초안을 화면에만 출력
 ```
 
-언어(한국어/영어)는 글마다 자동으로 판별합니다. 실행 기록은 검사한 프로젝트가 아니라 사용자 설정 폴더(`~/.config/korean-polish/scans/`, 윈도우 `%APPDATA%\korean-polish\scans\`)에 남습니다. UI 검사는 [impeccable](https://github.com/pbakaus/impeccable)의 결정적 검사기(`npx -y impeccable detect --json`)를 돌리므로 Node.js 18.19+가 있어야 하고, 없으면 그 항목만 건너뜁니다.
+언어(한국어/영어)는 글마다 자동으로 판별합니다. 실행 기록은 검사한 프로젝트가 아니라 사용자 설정 폴더(`~/.config/korean-polish/scans/`, 윈도우 `%APPDATA%\korean-polish\scans\`)에 남습니다. UI 검사는 [impeccable](https://github.com/pbakaus/impeccable)의 결정적 검사기(`npx -y impeccable@4 detect --json`)를 돌리므로 Node.js 18.19+가 있어야 하고, 없으면 그 항목만 건너뜁니다.
 
 ### 설정 예시 (`.korean-polish.json`)
 
@@ -154,7 +154,7 @@ python3 {KP}/skills/polish/scripts/kp_scan.py init ~/my-project            # 설
 | `text[].json_keys` | JSON에서 이 키 아래 문자열만 검사. 생략하면 한글이 든 문자열(영어는 세 단어 이상) 전부 |
 | `text[].group`, `label_key` | 대사 묶음의 캐릭터 나누기: `file`(기본, 파일=캐릭터, 이름은 `label_key` 값) · `top`(최상위 키) · `key:speaker`(이 키 값) |
 | `text[].lang`, `kind`, `kiwi` | 언어·파일 형식 강제, 형태소 항목 사용 |
-| `ui[].paths`, `command` | impeccable에 넘길 경로, 바꿀 명령(기본 `npx -y impeccable detect --json`). `npx … impeccable …`이 아닌 명령은 남의 저장소 설정이 임의 명령을 돌리지 못하도록 `--trust-config-command`를 줄 때만 실행 |
+| `ui[].paths`, `command` | impeccable에 넘길 경로, 바꿀 명령(기본 `npx -y impeccable@4 detect --json`, 프로젝트 밖 중립 폴더에서 npm 공식 레지스트리로 실행). 남의 저장소 설정이 임의 명령을 돌리지 못하도록, 정확히 `npx -y impeccable[@버전] detect --json`이 아닌 명령은 `--trust-config-command`를 줄 때만 실행. `-`로 시작하는 경로는 거부 |
 | `fail_above` | 이 점수(UI는 건수)를 넘으면 리포트에 표시, `--check`면 exit 1 |
 | `exclude` | 뺄 glob. `node_modules`, `dist`, `.git` 등은 늘 뺌 |
 

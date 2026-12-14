@@ -31,7 +31,8 @@ sys.path.insert(0, str(HERE))
 import kp_score as ks  # noqa: E402
 
 CONFIG_NAME = ".korean-polish.json"
-DEFAULT_UI_COMMAND = ["npx", "-y", "impeccable", "detect", "--json"]
+DEFAULT_UI_COMMAND = ["npx", "-y", "impeccable@4", "detect", "--json"]
+NPM_REGISTRY = "https://registry.npmjs.org/"
 DEFAULT_EXCLUDE = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.git/**", "**/_workspace/**"]
 HISTORY_KEEP = 30
 VERSION = 1
@@ -122,9 +123,15 @@ def scan_text(project: Path, entry: dict, exclude: list) -> dict:
     return out
 
 
+_IMPECCABLE_SPEC = re.compile(r"^impeccable(?:@(?:latest|\d+(?:\.\d+){0,2}))?$")
+
+
 def _is_impeccable(cmd: list) -> bool:
-    exe = os.path.basename(str(cmd[0])).lower()
-    return exe in ("npx", "npx.cmd") and any(str(c).split("@")[0] == "impeccable" for c in cmd[1:])
+    """신뢰하지 않는 설정에서 허용하는 명령은 정확히 `npx -y impeccable[@버전] detect --json` 하나뿐이다.
+    (`./npx`처럼 저장소 안 파일을 가리키거나 `-p 다른패키지` 같은 플래그를 끼우는 것을 막는다.)"""
+    cmd = [str(c) for c in cmd]
+    return (len(cmd) == 5 and cmd[0] == "npx" and cmd[1] == "-y" and bool(_IMPECCABLE_SPEC.match(cmd[2]))
+            and cmd[3:] == ["detect", "--json"])
 
 
 def scan_ui(project: Path, entry: dict, trust_command: bool = False) -> dict:
@@ -136,12 +143,31 @@ def scan_ui(project: Path, entry: dict, trust_command: bool = False) -> dict:
         out.update(status="skipped", message="설정의 command가 'npx … impeccable …'이 아닙니다. 믿을 수 있는 설정이면 "
                                              "--trust-config-command 로 실행하세요.")
         return out
+    root = project.resolve()
+    paths, bad = [], []
+    for p in (str(x) for x in entry["paths"]):
+        full = (root / p).resolve()
+        if p.startswith("-") or not (full == root or root in full.parents):
+            bad.append(p)
+        else:
+            paths.append(str(full))
+    if bad:
+        out.update(status="skipped", message=f"'-'로 시작하거나 프로젝트 밖을 가리키는 경로는 쓸 수 없습니다: {', '.join(bad)}")
+        return out
     exe = shutil.which(cmd[0])
     if not exe:
         out.update(status="skipped", message=f"'{cmd[0]}'을 찾지 못했습니다 (Node.js 18.19+ 필요). UI 검사를 건너뜁니다.")
         return out
     try:
-        proc = subprocess.run([exe] + cmd[1:] + list(entry["paths"]), cwd=project, capture_output=True,
+        # 프로젝트 폴더에서 npx를 돌리면 그 저장소의 node_modules/.bin·.npmrc가 실행할 것을 정한다.
+        # 중립 폴더에서 돌리고 레지스트리를 고정한다(믿는 설정이면 그대로 둔다).
+        env = dict(os.environ)
+        cwd = project
+        if not trust_command:
+            cwd = state_dir()
+            cwd.mkdir(parents=True, exist_ok=True)
+            env["npm_config_registry"] = NPM_REGISTRY
+        proc = subprocess.run([exe] + cmd[1:] + ["--"] + paths, cwd=cwd, env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=entry.get("timeout", 600))
     except subprocess.TimeoutExpired:
         out.update(status="error", message="impeccable 검사가 시간 안에 끝나지 않았습니다")
